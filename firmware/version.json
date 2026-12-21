@@ -1,6 +1,24 @@
 {
-  "grbl_build": 20260902,
+  "grbl_build": 20261212,
   "changelog": [
+    {
+      "grbl_build": 20261212,
+      "date": "2026-12-14",
+      "changes": [
+        "Updated ESP32 driver and matching plugins to upstream 67b86f3 with grblHAL core 0d15751 (build 20261212).",
+        "Includes the upstream fix for alarms when homing an asymmetric ganged axis with a single-axis command.",
+        "Retains all seven Modbus VFD drivers, both PWM outputs, and Ethernet module/link reporting."
+      ]
+    },
+    {
+      "grbl_build": 20261117,
+      "date": "2026-11-23",
+      "changes": [
+        "Fresh Z1+, Z2+, and Actuator builds with both PWM outputs and all seven Modbus VFD drivers enabled.",
+        "Fixed spindle registry and binding array bounds for nine registered spindle types.",
+        "Added Ethernet module presence and cable link status to the extended build report ($I+)."
+      ]
+    },
     {
       "grbl_build": 20260902,
       "date": "2026-09-03",

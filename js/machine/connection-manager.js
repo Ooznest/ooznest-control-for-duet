@@ -395,6 +395,7 @@ export class ConnectionManager {
 
             this.backendWs.onopen = () => {
                 console.log("Remote Mirror: Success. Session Sync active.");
+                if (window.jobController) this.backendWs.send(JSON.stringify({ type: 'registerJobRunner' }));
                 this._connecting = null;
                 resolve();
             };
@@ -473,6 +474,18 @@ export class ConnectionManager {
 
     handleBackendMessage(msg) {
         switch (msg.type) {
+            case 'jobControl': {
+                const socket = this.backendWs;
+                Promise.resolve().then(() => {
+                    if (!window.jobController) throw new Error('Job runner is not ready');
+                    return window.jobController.handleApiCommand(msg.action, msg.arguments || {});
+                }).then(result => {
+                    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'jobControlResult', requestId: msg.requestId, result }));
+                }).catch(error => {
+                    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'jobControlResult', requestId: msg.requestId, error: error.message }));
+                });
+                break;
+            }
             case 'ports':
                 this.emit('ports', msg.data || []);
                 const select = document.getElementById('port-node');
@@ -904,7 +917,7 @@ export class ConnectionManager {
             return;
         }
 
-        this._showConnectingStatus(`Connecting to ${host}:${port} (Telnet)...`);
+        this._setConnectingState(true, `Connecting to ${host}:${port} (Telnet)...`);
 
         return new Promise((resolve, reject) => {
             const socket = new this.CordovaSocket();
@@ -1723,6 +1736,7 @@ export class ConnectionManager {
     }
 
     handleConnect() {
+        window.resetAnalyticsController?.();
         this._setConnectingState(false);
         this.clearPendingState();
         this.isGrblHAL = false;
@@ -1755,6 +1769,7 @@ export class ConnectionManager {
         window.troubleshooting?.updateHoming(null);
         this.duetProbeKnown = false;
         this.duetJobFile = undefined;
+        window.resetAnalyticsController?.();
         this._setConnectingState(false);
         this._connectionGeneration++;
         this.clearPendingState();
@@ -1994,6 +2009,17 @@ export class ConnectionManager {
     }
 
     emit(event, data) {
+        if (event === 'command-result' && typeof data?.command === 'string') {
+            const command = data.command.trim();
+            const action = /^\$H(?:[XYZABC])?$/i.test(command) ? 'homing'
+                : /^\$J=/i.test(command) ? 'jogging'
+                : /^G10\b/i.test(command) && /\bL20\b/i.test(command) ? 'work_zero' : null;
+            if (action && /^(?:ok|error:\s*\d+)$/i.test(data.response?.trim() || '')) {
+                window.appAnalytics?.('machine command outcome', {
+                    action, outcome: /^ok$/i.test(data.response.trim()) ? 'acknowledged' : 'rejected'
+                });
+            }
+        }
         if (event === 'connect' || (event === 'error' && !this.isConnected)) {
             const transport = ['usb', 'webserial', 'websocket', 'telnet'].includes(this.type) ? this.type : 'other';
             const medium = transport === 'usb' || transport === 'webserial' ? 'USB' : 'unknown';
@@ -2522,6 +2548,8 @@ export class ConnectionManager {
         const found = [];
         const ips = Array.from({ length: 254 }, (_, i) => `${subnet}.${i + 1}`);
         for (let i = 0; i < ips.length; i++) {
+            // The Android socket plugin replaces connections using the same port.
+            if (this.isConnected || this.isConnecting) break;
             const pct = Math.round(((i + 1) / ips.length) * 100);
             this._setTelnetScanProgress(pct, `Scanning ${subnet}.x  ${pct}%  (port ${port})`);
             const result = await this._checkTelnetPortSequential(ips[i], port, 700);

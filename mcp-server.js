@@ -75,13 +75,16 @@ function connectBackend() {
     backendWs.on('message', (raw) => {
         let msg;
         try { msg = JSON.parse(raw); } catch (e) { return; }
-        if (msg.type === 'statusUpdate') {
+        if (msg.type === 'jobControlResult') {
+            const request = pendingRequests.get(msg.requestId);
+            if (request) { clearTimeout(request.timer); pendingRequests.delete(msg.requestId); msg.error ? request.reject(new Error(msg.error)) : request.resolve(msg.result); }
+        } else if (msg.type === 'statusUpdate') {
             setStatusPath(msg.path, msg.value);
         } else if (msg.type === 'syncStatus') {
-            Object.assign(machine, msg.machine || {});
-            Object.assign(job, msg.job || {});
-            loadedGcode = msg.gcode?.content || loadedGcode;
-            machine.connected = msg.comms?.connected || false;
+            Object.assign(machine, msg.status?.machine || {});
+            Object.assign(job, msg.status?.job || {});
+            loadedGcode = msg.status?.gcode?.content || loadedGcode;
+            machine.connected = msg.status?.comms?.connected || false;
         } else if (msg.type === 'gcodeLoaded') {
             loadedGcode = msg.content;
         } else if (msg.type === 'data') {
@@ -99,6 +102,8 @@ function connectBackend() {
     });
     backendWs.on('close', () => {
         machine.connected = false;
+        for (const request of pendingRequests.values()) { clearTimeout(request.timer); request.reject?.(new Error('Backend disconnected; outcome unknown')); }
+        pendingRequests.clear();
         setTimeout(connectBackend, 3000);
     });
     backendWs.on('error', () => {});
@@ -110,18 +115,34 @@ function sendRaw(data) {
     backendWs.send(msg);
 }
 
+function requestControl(action, args = {}) {
+    if (!backendWs || backendWs.readyState !== WebSocket.OPEN) return Promise.reject(new Error('Control backend is disconnected'));
+    const requestId = randomUUID();
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+            pendingRequests.delete(requestId);
+            reject(new Error('Control reply timed out; outcome unknown. Do not retry movement automatically.'));
+        }, 17000);
+        pendingRequests.set(requestId, { resolve, reject, timer });
+        backendWs.send(JSON.stringify({ type: 'jobControl', requestId, action, arguments: args }));
+    });
+}
+
 function sendCommand(cmd) {
-    sendRaw(cmd + '\n');
+    return requestControl('command', { line: cmd });
 }
 
 function setStatusPath(path, value) {
+    if (path === 'comms.connected') { machine.connected = !!value; return; }
     const parts = path.split('.');
-    let target = machine;
-    for (let i = 0; i < parts.length - 1; i++) {
-        if (!target[parts[i]]) target[parts[i]] = {};
-        target = target[parts[i]];
+    const root = parts.shift();
+    let target = root === 'machine' ? machine : root === 'job' ? job : null;
+    if (!target) return;
+    while (parts.length > 1) {
+        const part = parts.shift();
+        target = target[part] ||= {};
     }
-    target[parts[parts.length - 1]] = value;
+    target[parts[0]] = value;
 }
 
 function parseStatusReport(line) {
@@ -167,8 +188,9 @@ const TOOLS = [
     {
         name: 'gcode_load',
         description: 'Load G-code content into the machine buffer for streaming',
-        inputSchema: { type: 'object', properties: { content: { type: 'string', description: 'Full G-code program' } }, required: ['content'] }
+        inputSchema: { type: 'object', properties: { content: { type: 'string', description: 'Full G-code program' }, filename: { type: 'string' } }, required: ['content'] }
     },
+    { name: 'job_status', description: 'Read the Control job runner state, result and errors', inputSchema: { type: 'object', properties: {} } },
     {
         name: 'job_run',
         description: 'Start streaming the loaded G-code to the machine',
@@ -177,17 +199,17 @@ const TOOLS = [
     {
         name: 'job_pause',
         description: 'Pause the currently running job',
-        inputSchema: { type: 'object', properties: {} }
+        inputSchema: { type: 'object', properties: { jobId: { type: 'number' } } }
     },
     {
         name: 'job_resume',
         description: 'Resume a paused job',
-        inputSchema: { type: 'object', properties: {} }
+        inputSchema: { type: 'object', properties: { jobId: { type: 'number' } } }
     },
     {
         name: 'job_stop',
         description: 'Stop the job and perform a soft reset',
-        inputSchema: { type: 'object', properties: {} }
+        inputSchema: { type: 'object', properties: { jobId: { type: 'number' } } }
     },
     {
         name: 'axis_home',
@@ -294,40 +316,37 @@ function handleMCPRequest(method, params) {
     }
 }
 
-function callTool(name, args) {
+async function callTool(name, args) {
     const result = (text) => ({ content: [{ type: 'text', text }] });
+    const schema = TOOLS.find(tool => tool.name === name)?.inputSchema;
+    if (schema) {
+        if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be an object');
+        for (const key of schema.required || []) if (!(key in args)) throw new Error(`Missing argument: ${key}`);
+        for (const [key, value] of Object.entries(args)) {
+            const field = schema.properties?.[key];
+            if (!field || typeof value !== field.type || (field.type === 'number' && !Number.isFinite(value)) || (field.enum && !field.enum.includes(value))) throw new Error(`Invalid argument: ${key}`);
+        }
+    }
     switch (name) {
         case 'gcode_send':
-            if (!machine.connected) return result('Machine is not connected.');
-            sendCommand(args.line);
+            await sendCommand(args.line);
             return result(`Sent: ${args.line}`);
-        case 'gcode_load':
+        case 'gcode_load': {
+            const status = await requestControl('load', args);
             loadedGcode = args.content;
-            if (backendWs && backendWs.readyState === WebSocket.OPEN) {
-                backendWs.send(JSON.stringify({ type: 'loadGCode', content: args.content }));
-            }
-            return result(`Loaded ${args.content.split('\n').length} lines of G-code.`);
+            return result(JSON.stringify(status));
+        }
+        case 'job_status':
+            return result(JSON.stringify(await requestControl('status')));
         case 'job_run':
-            sendRaw('\x18'); setTimeout(() => { sendCommand('$X'); }, 100);
-            setTimeout(() => {
-                if (backendWs && backendWs.readyState === WebSocket.OPEN) {
-                    backendWs.send(JSON.stringify({ type: 'updateJob', job: { active: true, currentLine: 0, totalLines: (loadedGcode || '').split('\n').length, pct: 0 } }));
-                }
-            }, 500);
-            return result('Job started (soft reset + unlock issued first).');
         case 'job_pause':
-            sendRaw('!');
-            return result('Job paused.');
         case 'job_resume':
-            sendRaw('~');
-            return result('Job resumed.');
         case 'job_stop':
-            sendRaw('\x18');
-            return result('Job stopped via soft reset.');
+            return result(JSON.stringify(await requestControl(name.slice(4), args)));
         case 'axis_home': {
             const a = args.axis.toLowerCase();
-            if (a === 'all') sendCommand('$H');
-            else sendCommand(`$H${a.toUpperCase()}`);
+            if (a === 'all') await sendCommand('$H');
+            else await sendCommand(`$H${a.toUpperCase()}`);
             return result(`Homing ${a}...`);
         }
         case 'axis_jog': {
@@ -335,7 +354,7 @@ function callTool(name, args) {
             ['x','y','z','a'].forEach(a => { if (args[a] !== undefined) parts.push(`${a.toUpperCase()}${args[a]}`); });
             if (!parts.length) return result('No axes specified.');
             const feed = args.feed || 1000;
-            sendCommand(`G91 G1 ${parts.join(' ')} F${feed}`);
+            await sendCommand(`G91 G1 ${parts.join(' ')} F${feed}`);
             return result(`Jogging: G91 G1 ${parts.join(' ')} F${feed}`);
         }
         case 'axis_move': {
@@ -343,19 +362,19 @@ function callTool(name, args) {
             ['x','y','z','a'].forEach(a => { if (args[a] !== undefined) parts.push(`${a.toUpperCase()}${args[a]}`); });
             if (!parts.length) return result('No axes specified.');
             const cmd = args.feed ? `G1 ${parts.join(' ')} F${args.feed}` : `G0 ${parts.join(' ')}`;
-            sendCommand(cmd);
+            await sendCommand(cmd);
             return result(`Moving: ${cmd}`);
         }
         case 'spindle_set': {
             const dir = args.direction === 'ccw' ? 'M4' : 'M3';
-            sendCommand(`${dir} S${args.speed}`);
+            await sendCommand(`${dir} S${args.speed}`);
             return result(`${dir} S${args.speed}`);
         }
         case 'spindle_stop':
-            sendCommand('M5');
+            await sendCommand('M5');
             return result('M5 - Spindle stopped.');
         case 'alarm_unlock':
-            sendCommand('$X');
+            await sendCommand('$X');
             return result('$X - Unlock sent.');
         case 'actuator_move': {
             const act = cfg.actuatorMap[String(args.id)];
@@ -363,20 +382,20 @@ function callTool(name, args) {
             const sign = args.distance >= 0 ? '+' : '';
             const axis = (act.axis || 'z').toUpperCase();
             const feed = args.feed || act.feed || 500;
-            sendCommand(`G91 G1 ${axis}${sign}${args.distance} F${feed}`);
+            await sendCommand(`G91 G1 ${axis}${sign}${args.distance} F${feed}`);
             return result(`Actuator ${args.id} (${act.name || axis}): G91 G1 ${axis}${sign}${args.distance} F${feed}`);
         }
         case 'actuator_stop':
-            sendRaw('\x85');
-            return result('Feed hold sent to stop actuator.');
+            sendRaw('!');
+            return result('Feed hold requested; inspect the machine before resuming.');
         case 'probe_execute': {
             const dir = args.direction < 0 ? '-' : '';
-            sendCommand(`G91 G38.2 ${args.axis.toUpperCase()}${dir}${args.feed} F${args.feed}`);
-            if (args.retract) sendCommand(`G91 G0 ${args.axis.toUpperCase()}${args.retract > 0 ? '+' : ''}${args.retract}`);
+            await sendCommand(`G91 G38.2 ${args.axis.toUpperCase()}${dir}${args.feed} F${args.feed}`);
+            if (args.retract) await sendCommand(`G91 G0 ${args.axis.toUpperCase()}${args.retract > 0 ? '+' : ''}${args.retract}`);
             return result(`Probing: G91 G38.2 ${args.axis.toUpperCase()}${dir}${args.feed}`);
         }
         case 'wcs_set_offset':
-            sendCommand(`G10 L20 P1 ${args.axis.toUpperCase()}${args.value}`);
+            await sendCommand(`G10 L20 P1 ${args.axis.toUpperCase()}${args.value}`);
             return result(`Offset set: G10 L20 P1 ${args.axis.toUpperCase()}${args.value}`);
         case 'machine_status': {
             const s = JSON.stringify({ machine, job, loadedLines: (loadedGcode || '').split('\n').length }, null, 2);
@@ -441,7 +460,7 @@ function startStdio() {
     log('Stdio transport ready');
 }
 
-function handleStdioRequest(req) {
+async function handleStdioRequest(req) {
     const id = req.id;
     const respond = (result) => {
         process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result }) + '\n');
@@ -451,7 +470,7 @@ function handleStdioRequest(req) {
     };
     try {
         if (req.method === 'notifications/initialized') return;
-        const result = handleMCPRequest(req.method, req.params || {});
+        const result = await handleMCPRequest(req.method, req.params || {});
         respond(result);
     } catch (e) {
         respondError(-32601, e.message);
@@ -509,15 +528,15 @@ function startHttp() {
             if (!checkAuth()) { res.writeHead(401); res.end('Unauthorized'); return; }
             let body = '';
             req.on('data', c => body += c);
-            req.on('end', () => {
+            req.on('end', async () => {
                 try {
                     const msg = JSON.parse(body);
                     if (msg.id) {
-                        const result = handleMCPRequest(msg.method, msg.params || {});
+                        const result = await handleMCPRequest(msg.method, msg.params || {});
                         broadcastSSE('result', { id: msg.id, result });
                     }
                 } catch (e) {
-                    // ignore
+                    broadcastSSE('error', { message: e.message });
                 }
                 res.writeHead(202);
                 res.end('Accepted');
@@ -545,10 +564,10 @@ function startHttp() {
             if (!checkAuth()) { res.writeHead(401); res.end('Unauthorized'); return; }
             let body = '';
             req.on('data', c => body += c);
-            req.on('end', () => {
+            req.on('end', async () => {
                 try {
                     const { name, arguments: args } = JSON.parse(body);
-                    const result = callTool(name, args || {});
+                    const result = await callTool(name, args || {});
                     res.writeHead(200, { 'Content-Type': 'application/json' });
                     res.end(JSON.stringify(result));
                 } catch (e) {
@@ -605,24 +624,22 @@ function startMqtt() {
         }, 1000);
     });
 
-    client.on('message', (topic, payload) => {
+    client.on('message', async (topic, payload) => {
         const cmd = topic.replace(t, '');
         try {
             const data = JSON.parse(payload.toString());
-            if (cmd === 'cmd/gcode') sendCommand(data.line || payload.toString());
+            if (cmd === 'cmd/gcode') await sendCommand(data.line || payload.toString());
             else if (cmd === 'cmd/jog') {
                 const parts = [];
                 ['x','y','z','a'].forEach(a => { if (data[a] !== undefined) parts.push(`${a.toUpperCase()}${data[a]}`); });
-                if (parts.length) sendCommand(`G91 G1 ${parts.join(' ')} F${data.feed || 1000}`);
+                if (parts.length) await sendCommand(`G91 G1 ${parts.join(' ')} F${data.feed || 1000}`);
             } else if (cmd === 'cmd/actuator') {
                 const act = cfg.actuatorMap[String(data.id)];
-                if (act) sendCommand(`G91 G1 ${(act.axis || 'z').toUpperCase()}${data.distance >= 0 ? '+' : ''}${data.distance} F${data.feed || act.feed || 500}`);
+                if (act) await sendCommand(`G91 G1 ${(act.axis || 'z').toUpperCase()}${data.distance >= 0 ? '+' : ''}${data.distance} F${data.feed || act.feed || 500}`);
             } else if (cmd === 'cmd/job') {
-                if (data.action === 'pause') sendRaw('!');
-                else if (data.action === 'resume') sendRaw('~');
-                else if (data.action === 'stop') sendRaw('\x18');
+                if (['pause', 'resume', 'stop'].includes(data.action)) await requestControl(data.action);
             }
-        } catch (e) {}
+        } catch (e) { log('MQTT command rejected: ' + e.message); }
     });
 }
 

@@ -235,6 +235,12 @@ export class AlarmsAndErrors {
             displayMessage = 'Release the E-Stop switch first.\n\n' + message;
         }
 
+        if (type === 'ALARM' && code === '15') {
+            displayMessage += '\n\nOn a WorkBee Z2, turn off the machine and check that all four plugs are connected and fully seated. Make sure the left and right plugs are not swapped:\n'
+                + 'Left motor: Y1MOTOR\nRight motor: Y2MOTOR\n'
+                + 'Left limit switch: Y1LIMIT\nRight limit switch: Y2LIMIT';
+        }
+
         this.domBody.textContent = displayMessage;
         this.domBody.style.whiteSpace = 'pre-wrap'; // Preserve line breaks
         this.domFooter.innerHTML = ''; // Clear buttons
@@ -584,7 +590,7 @@ export class AlarmsAndErrors {
      *                             true if handled silently,
      *                             or false if not handled.
      */
-    handleLine(line) {
+    handleLine(line, command) {
         if (!line) return false;
 
         // 1. GrblHAL Error Definition ([ERRORCODE:1||Desc])
@@ -632,7 +638,8 @@ export class AlarmsAndErrors {
             const parts = line.split(':');
             const code = parts[1] ? parts[1].trim() : 'Unknown';
             const desc = this.errors[code] || "Unknown Error";
-            const msg = desc;
+            const rejected = code === '20' && typeof command === 'string' ? command.replace(/[\x00-\x1f\x7f]/g, ' ').trim() : '';
+            const msg = rejected ? `${desc}\n\nCommand: ${rejected}` : desc;
 
             this._recordSessionEvent('Error', code, desc);
 
@@ -640,7 +647,7 @@ export class AlarmsAndErrors {
                 this.showModal('ERROR', code, msg);
             }
             
-            return `\x1b[31mError ${code}: ${desc}\x1b[0m`;
+            return `\x1b[31mError ${code}: ${msg}\x1b[0m`;
         }
 
         // 6. Active Alarm Report (alarm:X)

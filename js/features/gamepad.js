@@ -20,6 +20,8 @@ const BUTTONS = [
 
 const ACTIONS = [
     { value: 'none', label: 'No action' },
+    { value: 'jog-z-plus', label: 'Incremental jog Z+' },
+    { value: 'jog-z-minus', label: 'Incremental jog Z-' },
     { value: 'zero-x', label: 'Set X zero' },
     { value: 'zero-y', label: 'Set Y zero' },
     { value: 'zero-z', label: 'Set Z zero' },
@@ -268,8 +270,8 @@ export class GamepadController {
     _incrementalJog(direction) {
         if (!this.ws?.isConnected) return;
         const step = INCREMENTS_MM[this.incrementIndex];
-        const feed = this._maxFeed(direction.includes('X') ? ['X'] : ['Y']);
         const axis = direction[0];
+        const feed = this._maxFeed([axis]);
         const sign = direction.includes('-') ? '-' : '';
         this.ws.sendCommand(`$J=G91 G21 ${axis}${sign}${step.toFixed(3)} F${feed.toFixed(0)}`);
         window.appAnalytics?.('jog requested', { mode: 'incremental', input: 'gamepad' });
@@ -317,6 +319,8 @@ export class GamepadController {
         if (!action || action === 'none' || !this.ws?.isConnected) return;
         const dro = window.dro;
         switch (action) {
+            case 'jog-z-plus': this._incrementalJog('Z+'); break;
+            case 'jog-z-minus': this._incrementalJog('Z-'); break;
             case 'zero-x': dro?.setZero('X'); break;
             case 'zero-y': dro?.setZero('Y'); break;
             case 'zero-z': dro?.setZero('Z'); break;

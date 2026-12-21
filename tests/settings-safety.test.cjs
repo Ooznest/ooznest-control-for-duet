@@ -19,12 +19,28 @@ function bus() {
         emit(event, value) { [...(this.listeners[event] || [])].forEach(cb => cb(value)); },
         async sendCommand(line) { this.sent.push(line); } };
 }
+
+test('analytics counts correlated homing, jog and work-offset replies without uploading commands', () => {
+    const { Class, context } = load('js/machine/connection-manager.js', 'ConnectionManager');
+    const manager = Object.create(Class.prototype);
+    manager.listeners = {};
+    const events = [];
+    context.window.appAnalytics = (event, properties) => events.push({ event, ...properties });
+    for (const [command, response] of [['$H', 'ok'], ['$HX', 'error:5'], ['$J=G91 X10 F100', 'ok'],
+        ['G10 P0 L20 X0 Y0', 'ok'], ['$100=400', 'ok'], ['G1 X200 F500', 'ok']]) {
+        manager.emit('command-result', { command, response });
+    }
+    assert.deepEqual(events.map(e => [e.action, e.outcome]), [
+        ['homing', 'acknowledged'], ['homing', 'rejected'], ['jogging', 'acknowledged'], ['work_zero', 'acknowledged']]);
+    assert.ok(!JSON.stringify(events).includes('F100'));
+    assert.ok(!JSON.stringify(events).includes('X10'));
+});
 function settings(extra = {}) {
     const { Class, context } = load('js/machine/grbl_settings.js', 'GrblSettings', extra);
     const ws = bus(), output = [], instance = new Class(ws, { writeln: line => output.push(line) });
     instance.render = () => {};
-    instance.settings = { '100': { id: '100', val: '400', type: 5, min: '1', max: '1000', label: 'X resolution' },
-        '110': { id: '110', val: '4000', type: 5, label: 'X maximum rate' },
+    instance.settings = { '100': { id: '100', val: '400', type: 6, min: '1', max: '1000', label: 'X resolution' },
+        '110': { id: '110', val: '4000', type: 6, label: 'X maximum rate' },
         '75': { id: '75', val: 'private', type: 7, label: 'WiFi Password' } };
     return { instance, ws, context, output };
 }
@@ -34,6 +50,41 @@ function reviewRoot() {
     return { body, confirm, querySelector: s => s === '.oz-modal__body' ? body : confirm,
         querySelectorAll: s => s === 'button' ? [...buttons, confirm] : buttons };
 }
+
+test('Application settings are above controller settings and open while disconnected', () => {
+    const documentElement = { dataset: {} };
+    const saved = new Map();
+    const { Class, context } = load('js/machine/grbl_settings.js', 'GrblSettings', {
+        document: { documentElement, getElementById: () => null, querySelector: () => null },
+        localStorage: { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) },
+        Event,
+        requestAnimationFrame: callback => callback(),
+    });
+    context.window.dispatchEvent = () => {};
+    const ws = bus();
+    ws.isConnected = false;
+    const instance = new Class(ws, { writeln() {} });
+    instance.tableContainer = {};
+    instance.render();
+    const { innerHTML } = instance.tableContainer;
+    assert.match(innerHTML, /Ooznest Control Settings[\s\S]*grblHAL Settings/);
+    assert.match(innerHTML, /Not Connected/);
+    instance.setActiveGroup('application');
+    instance.syncEmptyState();
+    assert.match(instance.tableContainer.innerHTML, /<h3[^>]+>Ooznest Control Settings<\/h3>/);
+    assert.match(instance.tableContainer.innerHTML, /<option value="cnc" selected>CNC Mode/);
+    assert.doesNotMatch(instance.tableContainer.innerHTML, /Actuator Coordinates/);
+    instance.setApplicationMode('actuator');
+    assert.match(instance.tableContainer.innerHTML, /Actuator Coordinates/);
+    assert.equal(documentElement.dataset.applicationMode, 'actuator');
+    assert.equal(new Class(ws, {}).applicationMode, 'actuator');
+    instance.setApplicationMode('cnc');
+    assert.doesNotMatch(instance.tableContainer.innerHTML, /Actuator Coordinates/);
+    assert.equal(documentElement.dataset.applicationMode, 'cnc');
+    instance.setActiveGroup('0');
+    assert.match(instance.tableContainer.innerHTML, /Not Connected/);
+    assert.deepEqual(ws.sent, []);
+});
 
 test('Refresh Cancel preserves pending edits and sends no discovery commands', () => {
     const { instance, ws, context } = settings();
@@ -77,8 +128,9 @@ test('Save waits for acknowledgements and retains rejected pending values', asyn
     assert.equal(instance.pendingChanges['100'], undefined);
     assert.equal(instance.settings['110'].val, '4000');
     assert.equal(instance.pendingChanges['110'], '4100');
-    assert.match(root.body.innerHTML, /1 accepted; 1 rejected/);
-    assert.match(root.body.innerHTML, /\$110: error:3/);
+    assert.match(root.body.innerHTML, /Some settings were not saved/);
+    assert.match(root.body.innerHTML, /\$100=401[\s\S]*Accepted/);
+    assert.match(root.body.innerHTML, /\$110=4100[\s\S]*Rejected[\s\S]*error:3/);
     assert.deepEqual(ws.sent, ['$$']);
     assert.equal(instance.writing, false);
     assert.equal(output.length, 1);
@@ -94,7 +146,8 @@ test('Timeout stops the batch, preserves edits and avoids unsafe follow-up reads
     await instance._writeBatch([{ id: '100', value: '401' }, { id: '110', value: '4100' }], root);
     assert.equal(writes, 1);
     assert.equal(instance.pendingChanges['100'], '401');
-    assert.match(root.body.innerHTML, /1 unconfirmed; 1 not sent/);
+    assert.match(root.body.innerHTML, /Unconfirmed/);
+    assert.match(root.body.innerHTML, /\$110=4100[\s\S]*Not sent/);
     assert.equal(ws.sent.length, 0);
 });
 
@@ -282,7 +335,7 @@ test('A connection change after one accepted write aborts the rest of the batch'
     await instance._writeBatch([{ id:'100', value:'401' }, { id:'110', value:'4100' }], root);
     assert.equal(writes, 1);
     assert.equal(instance.pendingChanges['110'], '4100');
-    assert.match(root.body.innerHTML, /1 not sent/);
+    assert.match(root.body.innerHTML, /Not sent/);
 });
 
 test('Gamepad remains paused while disabled, while its modal is open, or when focus is lost', () => {
@@ -308,7 +361,8 @@ test('A busy transport is reported as not sent rather than an uncertain write', 
     instance.writeReviewModal = { options: {} };
     const root = reviewRoot();
     await instance._writeBatch([{ id:'100', value:'401' }], root);
-    assert.match(root.body.innerHTML, /0 unconfirmed; 1 not sent/);
+    assert.match(root.body.innerHTML, /Not sent/);
+    assert.doesNotMatch(root.body.innerHTML, /Unconfirmed commands/);
     assert.equal(ws.sent.length, 0);
 });
 
@@ -323,4 +377,63 @@ test('Dismissing gamepad safety confirmation with Escape does not lock Apply', (
     open = false; // Same state as shared modal Escape/backdrop dismissal.
     instance._applySettings();
     assert.equal(prompts, 2);
+});
+
+test('Successful save shows command results without warnings or exposed passwords', async () => {
+    const { instance, ws } = settings();
+    ws.sendCommandWithAck = async () => ({ response: 'ok' });
+    instance.writeReviewModal = { options: {} };
+    const root = reviewRoot();
+    await instance._writeBatch([{ id: '75', value: 'secret-password' }], root);
+    assert.match(root.body.innerHTML, /All settings saved successfully/);
+    assert.match(root.body.innerHTML, /<table[\s\S]*\$75=\[hidden\][\s\S]*Accepted[\s\S]*ok/);
+    assert.doesNotMatch(root.body.innerHTML, /secret-password|Unconfirmed commands|remain unsaved/);
+    assert.equal(root.confirm.hidden, true);
+    assert.doesNotMatch(root.body.innerHTML, />Sent<|<td[^>]*>Yes<|<td[^>]*>No</);
+});
+
+test('grblHAL decimal settings accept fractional steps while integer settings reject fractions', () => {
+    const { instance } = settings();
+    instance.debounceRender = () => {};
+    instance.handleLine('[SETTING:100|0|X steps per mm|step/mm|6|#####0.000##|1|1000|400|0]');
+    assert.equal(instance._validateSetting('100', '400.125'), null);
+    assert.match(instance._validateSetting('100', 'NaN'), /finite/);
+    assert.match(instance._validateSetting('100', '1000.1'), /Maximum/);
+    instance.settings['110'].type = 5;
+    assert.match(instance._validateSetting('110', '4100.5'), /integer/);
+    assert.equal(instance._validateSetting('110', '4100'), null);
+});
+
+test('Save preview shows only the changes table without backup or confirmation boilerplate', () => {
+    const { instance } = settings();
+    const root = reviewRoot();
+    instance.writeReviewRoot = root;
+    instance.writeReviewModal = { options: {}, show() {} };
+    instance._showWriteReview('Save Settings', [{ id: '100', value: '401.25' }], [], {});
+    assert.match(root.body.innerHTML, /<table[\s\S]*Current[\s\S]*New value[\s\S]*\$100 X resolution[\s\S]*400[\s\S]*401.25/);
+    assert.doesNotMatch(root.body.innerHTML, /recognised|Nothing has been written|Backup identity|Confirm only|unsaved edits/);
+    assert.equal(root.confirm.textContent, 'Save Settings');
+    instance.controllerIdentity = { board: 'current' };
+    instance._showWriteReview('Restore Settings', [{ id: '100', value: '401.25' }], [], { board: 'other' });
+    assert.match(root.body.innerHTML, /different machine or firmware/);
+});
+
+test('Mapped Z jog buttons use the selected increment and Z feed once per press', () => {
+    const { instance, values, ws } = pad();
+    values.set('gamepad.mappings.x', 'jog-z-plus');
+    values.set('gamepad.mappings.y', 'jog-z-minus');
+    instance.incrementIndex = 2;
+    instance._maxFeed = axes => { assert.deepEqual(Array.from(axes), ['Z']); return 600; };
+    const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+    buttons[2] = { pressed: true, value: 1 };
+    instance._handleButtonActions({ buttons });
+    instance._handleButtonActions({ buttons });
+    assert.deepEqual(ws.sent, ['$J=G91 G21 Z5.000 F600']);
+    buttons[2] = { pressed: false, value: 0 };
+    buttons[3] = { pressed: true, value: 1 };
+    instance._handleButtonActions({ buttons });
+    assert.deepEqual(ws.sent, ['$J=G91 G21 Z5.000 F600', '$J=G91 G21 Z-5.000 F600']);
+    ws.isConnected = false;
+    instance._runAction('jog-z-plus');
+    assert.equal(ws.sent.length, 2);
 });

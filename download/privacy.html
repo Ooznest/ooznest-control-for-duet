@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Privacy information for Ooznest Control, including optional analytics and local CNC controller connections.">
+<title>Ooznest Control privacy policy</title>
+<link rel="icon" href="../favicon.ico">
+<style>
+body{font:17px/1.65 system-ui,sans-serif;color:#243b40;background:#f5f8f7;margin:0}main{max-width:800px;margin:40px auto;padding:32px;background:white;border-radius:12px}h1,h2{color:#004c5b;line-height:1.25}h1{font-size:32px}h2{font-size:23px;margin-top:32px}a{color:#006c75}li{margin:8px 0}.date{color:#61767a}@media(max-width:600px){main{margin:0;padding:24px;border-radius:0}}
+</style>
+</head>
+<body><main>
+<nav aria-label="Privacy navigation"><a href="./">Ooznest Control downloads</a> · <a href="https://ooznest.co.uk/contact-us/">Contact us</a></nav>
+<h1>Ooznest Control privacy policy</h1>
+<p class="date">Updated 20 November 2026</p>
+<p>This policy explains how Ooznest Limited handles information in Ooznest Control for Android, desktop and the web. It supplements our <a href="https://ooznest.co.uk/privacy-cookie-policies/">Privacy &amp; Cookie Policies</a>, which cover our website, purchases and support services.</p>
+<h2>Who is responsible</h2>
+<p>Ooznest Limited is the data controller. Contact <a href="mailto:help@ooznest.co.uk">help@ooznest.co.uk</a>, use our <a href="https://ooznest.co.uk/contact-us/">contact page</a>, or write to The Yard, Old Crown Lane, Brentwood, Essex, CM14 5TA, United Kingdom.</p>
+<h2>Using the app and connecting to your machine</h2>
+<p>No Ooznest Control account is required. The app stores preferences, connection details, macros and your analytics choice on your device. It processes the G-code files you open and communicates with the CNC controller you select over USB or your local network. Machine operation does not require optional analytics.</p>
+<p>Controller commands, G-code and responses travel between your device and controller. Local network connections can use unencrypted HTTP, WebSocket or TCP. Use a trusted network. Optional analytics does not upload your G-code files, filenames, macro names, complete macro contents or full controller console logs.</p>
+<h2>Optional usage analytics</h2>
+<p>Analytics is off until you choose to allow it. If you consent, the app sends usage information to PostHog's EU analytics service to help us understand feature use, connection problems and controller compatibility. We rely on your consent for this optional collection.</p>
+<p>This can include:</p>
+<ul>
+<li>A randomly generated installation identifier and session identifier, event timestamps, operating system, app version and whether you use the web, desktop or mobile app.</li>
+<li>App opens, selected tools and viewer options, jog requests, job starts, completion and stops, job statistics, and firmware update outcomes.</li>
+<li>Download-page visits and installer or store selections, including platform and release version. A download selection does not confirm that the file finished downloading or that the app was installed.</li>
+<li>Connection method and outcome, USB/Ethernet/Wi-Fi connection type, controller family and firmware version, and numeric controller alarm or error codes.</li>
+<li>Controller board model and a consistent identifier derived locally from the controller's MAC address, when available. The raw MAC address is not sent. This lets us recognise the same CNC across consenting devices. Where a MAC or secure hashing is unavailable, we use an installation-and-board identifier; it cannot reliably distinguish multiple identical boards or link them across devices.</li>
+<li>Macro command categories, such as G-code command numbers, without their coordinate values or the full macro text.</li>
+<li>Your IP address as part of the network request, which PostHog can use to derive approximate location when the app opens. The web version can also report its page address without query parameters or fragments. The app does not request GPS location.</li>
+</ul>
+<p>Analytics requests use HTTPS. Identifiers are pseudonymous: they distinguish installations and sessions without requiring your name or email. They are not advertising IDs. The app does not include advertising or session replay.</p>
+<p>Download pages offer a separate choice for click and scroll maps. If you allow this, PostHog collects interaction positions on those public pages. Input values, page text and element attributes are masked. This does not enable maps or recording inside the controller app. You can change the download-page choice using Privacy settings.</p>
+<p>A browser, another device, a separate app installation, cleared storage or renewed consent may each have a different identifier. We do not use fingerprinting to link them. Analytics therefore counts consenting installations or browsers, rather than a verified number of individual customers.</p>
+<p>The derived controller ID counts CNC controllers, not people. It is pseudonymous, not anonymous, and remains consistent when the same controller is used on another consenting installation. Withdrawing consent stops new collection but does not remove or unlink previously received controller events.</p>
+<h2>Your choice and deletion</h2>
+<p>You can decline analytics when asked, or turn it off later in <strong>Settings → Privacy</strong>. Turning it off stops new analytics requests, cancels pending requests and removes the installation identifier from the app's stored consent record. Turning it on again creates a new identifier. This does not automatically delete events already received.</p>
+<p>For access, correction or deletion requests, contact <a href="mailto:help@ooznest.co.uk">help@ooznest.co.uk</a>. Tell us that your request concerns Ooznest Control. We may need further information to identify the relevant records because app analytics is not linked to an account or email address. Clearing app storage or uninstalling removes locally stored preferences and identifiers, subject to your device's backup settings.</p>
+<h2>Sharing, storage and retention</h2>
+<p>PostHog processes optional analytics for Ooznest using its EU service. We use the information for product improvement and troubleshooting, not for advertising. We do not sell app analytics. If you contact support, information you choose to provide is handled under Ooznest's main privacy policy.</p>
+<p>We retain app information only for as long as needed for these purposes and applicable legal obligations, and consider deletion requests under applicable law. Local preferences remain until you change or clear them. You can contact us for information about retention of your records. International transfers, where applicable, are subject to the safeguards described in our main policy.</p>
+<h2>Young users</h2>
+<p>Ooznest Control is intended for users aged 13 and above. Optional analytics remains subject to consent. Young users should involve a parent or guardian where their consent is required by local law. Follow the machine's operating instructions and supervision requirements.</p>
+<h2>Your rights and policy changes</h2>
+<p>Depending on your location, you may have rights to access, correct, delete or restrict processing of your personal information, withdraw consent, and complain to a supervisory authority. See our <a href="https://ooznest.co.uk/privacy-cookie-policies/">main privacy policy</a> for further details, including the UK's Information Commissioner's Office. We will update the date above when this app policy changes. Material changes to optional analytics may require renewed consent.</p>
+</main></body>
+</html>

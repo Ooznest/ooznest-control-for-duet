@@ -11,12 +11,73 @@ class JobController {
             waitingMTC: false,
             pending: []
         };
+        this.apiJob = { id: 0, state: 'idle', error: null };
         this.jobStartTime = 0;
         this.sdJobActive = false;
         this._elapsedTimer = null;
         this._alarmUnlockTimer = null;
 
         this.setupEventListeners();
+    }
+
+    getApiStatus() {
+        return { ...this.apiJob, active: this._hasActiveJob(), paused: this.gcodeStreamer.paused,
+            connected: !!window.ws?.isConnected, machineStatus: window.droHandler?.status,
+            currentLine: this.gcodeStreamer.index, totalLines: this.gcodeStreamer.lines.length };
+    }
+
+    async handleApiCommand(action, args = {}) {
+        if (action === 'status') return this.getApiStatus();
+        if (args.jobId !== undefined && args.jobId !== this.apiJob.id) throw new Error('Job changed; refusing to control a different job');
+        if (!window.ws?.isConnected) throw new Error('Controller is disconnected');
+        if (['load', 'run', 'command'].includes(action)) {
+            if (this._hasActiveJob()) throw new Error('A job is already active');
+            if (window.droHandler?.status !== 'Idle' && !(action === 'command' && /^\$(?:X|H[XYZA]?)$/i.test(args.line) && window.droHandler?.status === 'Alarm')) throw new Error('Controller must be Idle; resolve alarms or holds first');
+            if (window.ws._ackRequest || !this._getFlow()?.isDrained()) throw new Error('Controller has pending commands');
+        }
+        switch (action) {
+            case 'load':
+                if (typeof args.content !== 'string' || !args.content.trim() || args.content.includes('\0')) throw new Error('A non-empty G-code program is required');
+                window.loadGCode(args.content, typeof args.filename === 'string' ? args.filename : 'api-job.gcode');
+                this.apiJob = { id: this.apiJob.id, state: 'loaded', error: null };
+                break;
+            case 'run':
+                if (!window.currentGCodeContent?.trim()) throw new Error('No G-code loaded');
+                this.runCurrentJob({ api: true });
+                break;
+            case 'pause':
+            case 'resume':
+                if (!this._hasActiveJob()) throw new Error('No active job');
+                if (this.gcodeStreamer.waitingMTC && action === 'resume') throw new Error('Complete the tool-change workflow before resuming');
+                if (this.gcodeStreamer.paused !== (action === 'pause')) {
+                    this.pauseJob();
+                    if (action === 'resume') this.advanceGCodeStream();
+                }
+                break;
+            case 'stop':
+                if (this._hasActiveJob()) this.stopJob({ api: true });
+                break;
+            case 'command': {
+                if (typeof args.line !== 'string' || !args.line.trim() || /[\x00-\x1f\x7f]/.test(args.line)) throw new Error('One command line is required');
+                const reply = await window.ws.sendCommandWithAck(args.line);
+                if (reply.response !== 'ok') throw new Error(reply.response || 'Controller rejected command');
+                return reply;
+            }
+            default: throw new Error('Unknown job action');
+        }
+        return this.getApiStatus();
+    }
+
+    handleApiStatus(line) {
+        if (!this.apiJob.remote || !this.gcodeStreamer.active) return;
+        if (/^(Grbl|grblHAL)/i.test(line)) {
+            this.abortGCodeStream('Controller reset; job interrupted', 'controller_reset');
+        } else if (/^<Alarm(?:[|:>])/.test(line)) {
+            this.abortGCodeStream('Controller alarm', 'alarm');
+            window.ws.sendRealtime('\x18');
+        } else if (this.gcodeStreamer.awaitingIdle && /^<Idle[|>]/.test(line)) {
+            this.finishGCodeStream();
+        }
     }
 
     _hasActiveJob() {
@@ -46,6 +107,7 @@ class JobController {
         this.gcodeStreamer.paused = false;
         this.gcodeStreamer.waitingMTC = false;
         this.gcodeStreamer.pending = [];
+        this.gcodeStreamer.awaitingIdle = false;
     }
 
     _dequeuePending() {
@@ -102,7 +164,7 @@ class JobController {
         });
     }
 
-    runCurrentJob() {
+    runCurrentJob({ api = false, confirmed = false } = {}) {
         if (!window.ws || !window.ws.isConnected) {
             if (window.showToast) window.showToast('Cannot run job - not connected', 'plug-zap', 'error');
             return;
@@ -112,9 +174,10 @@ class JobController {
             return;
         }
 
-        window.reporter.showConfirm('Run Job', 'Are you sure you want to run the job currently loaded in the 3D viewer?', () => {
+        const start = () => {
             if (!window.ws.isConnected || this.gcodeStreamer.active) return;
             this._resetStreamState();
+            this.apiJob = { id: this.apiJob.id + 1, state: 'running', error: null, remote: api };
             this.gcodeStreamer.lines = window.currentGCodeContent
                 .split('\n')
                 .map((line, idx) => ({
@@ -155,7 +218,9 @@ class JobController {
             }
 
             this.advanceGCodeStream();
-        });
+        };
+        if (api || confirmed) start();
+        else window.reporter.showConfirm('Run Job', 'Are you sure you want to run the job currently loaded in the 3D viewer?', start);
     }
 
     pauseJob() {
@@ -232,7 +297,7 @@ class JobController {
         }
     }
 
-    stopJob() {
+    stopJob({ api = false } = {}) {
         if (!this._hasActiveJob()) return;
         const duet = window.ws.duet;
         if (duet) {
@@ -252,7 +317,7 @@ class JobController {
             });
             return;
         }
-        window.reporter.showConfirm('Stop Job', 'Stop Job? This will reset the machine.', () => {
+        const stop = () => {
             window.ws.sendRealtime('\x18');
             if (this.gcodeStreamer.active) {
                 this.abortGCodeStream('User Stopped', 'operator_stop');
@@ -263,7 +328,9 @@ class JobController {
                 this.resetJobUI();
                 window.term.writeln('\x1b[31m[SD Job] Stopped by user.\x1b[0m');
             }
-        });
+        };
+        if (api) stop();
+        else window.reporter.showConfirm('Stop Job', 'Stop Job? This will reset the machine.', stop);
     }
 
     advanceGCodeStream() {
@@ -310,12 +377,20 @@ class JobController {
         const flow = this._getFlow();
         if (!flow || flow.isDrained()) {
             this._updateBufferUI();
-            this.finishGCodeStream();
+            if (this.apiJob.remote) {
+                if (!this.gcodeStreamer.awaitingIdle) {
+                    this.gcodeStreamer.awaitingIdle = true;
+                    window.ws.sendRealtime('?');
+                }
+            } else this.finishGCodeStream();
         }
     }
 
     finishGCodeStream() {
-        if (this.gcodeStreamer.active) window.appAnalytics?.('job completed', { source: 'stream' });
+        this.apiJob.state = 'completed';
+        if (this.gcodeStreamer.active) window.appAnalytics?.(this.apiJob.remote ? 'job completed' : 'job stream finished', {
+            source: 'stream', completion_basis: this.apiJob.remote ? 'controller_idle_after_stream' : 'stream_acknowledged'
+        });
         this._resetStreamState();
         window.term.writeln('\x1b[32m[Job Stream] Complete.\x1b[0m');
         this.resetJobUI();
@@ -326,6 +401,8 @@ class JobController {
     }
 
     abortGCodeStream(error, reason = 'stream_error') {
+        this.apiJob.state = reason === 'operator_stop' ? 'stopped' : 'failed';
+        this.apiJob.error = String(error);
         if (this.gcodeStreamer.active) window.appAnalytics?.('job aborted', { source: 'stream', reason });
         this._resetStreamState();
         window.term.writeln(`\x1b[31m[Job Stream] Aborted: ${error}\x1b[0m`);
@@ -419,7 +496,7 @@ class JobController {
             if (window.ws) {
                 window.ws.sendRealtime('\x18');
                 clearTimeout(this._alarmUnlockTimer);
-                this._alarmUnlockTimer = setTimeout(() => {
+                if (!this.apiJob.remote) this._alarmUnlockTimer = setTimeout(() => {
                     this._alarmUnlockTimer = null;
                     window.ws.sendCommand('$X');
                 }, 3000);

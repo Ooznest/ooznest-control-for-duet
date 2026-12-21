@@ -9,6 +9,7 @@ const { SerialPort } = require('serialport');
 const { WebSocketServer } = require('ws');
 const { autoUpdater } = require('electron-updater');
 const { runFirmwareFlash } = require('./firmware-flash-backend.js');
+const jobApi = require('./job-api-backend.js').createJobApiRouter();
 const expressApp = express();
 const isBenchRun = process.argv.includes('--duet-ui-check');
 const port = isBenchRun ? 0 : 8082;
@@ -301,11 +302,13 @@ wss.on('connection', (ws) => {
     });
 
     ws.on('close', () => {
+        jobApi.disconnect(ws);
         console.log('Frontend disconnected');
     });
 });
 
 async function handleMessage(data, ws) {
+    if (jobApi.handle(data, ws)) return;
     switch (data.type) {
         case 'listPorts':
             try {
@@ -458,6 +461,7 @@ async function handleMessage(data, ws) {
                 const result = await runFirmwareFlash({
                     baseDir: __dirname,
                     firmwareKey: data.firmwareKey,
+                    customFirmware: data.customFirmware,
                     previousPort: data.previousPort,
                     programmingPort: data.programmingPort,
                     log: (line) => ws.send(JSON.stringify({ type: 'firmwareFlashLog', line })),

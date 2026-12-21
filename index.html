@@ -83,6 +83,309 @@
             z-index: 10000;
         }
 
+        #actuator-dashboard,
+        #actuator-sidebar,
+        .actuator-sidebar-stop,
+        .actuator-view-label,
+        :root:not([data-application-mode="actuator"]) .tab-btn[data-tab="conversational-view"],
+        :root:not([data-application-mode="actuator"]) #conversational-view,
+        [data-application-mode="actuator"] .cnc-view-label,
+        [data-application-mode="actuator"] .tab-btn[data-tab="tools-view"],
+        [data-application-mode="actuator"] #jog-panel,
+        [data-application-mode="actuator"] .dro-panel > :not(#machine-status-row),
+        [data-application-mode="actuator"] #machine-status-row > :not(#machine-state),
+        [data-application-mode="actuator"] #viewer-view > :not(#actuator-dashboard):not(#job-progress-overlay):not(.viewer-controls),
+        [data-application-mode="actuator"] #viewer-view .viewer-controls > :not(#job-active-controls) {
+            display: none;
+        }
+
+        [data-application-mode="actuator"] #actuator-dashboard {
+            display: block;
+        }
+
+        [data-application-mode="actuator"] #actuator-sidebar { display: grid; gap: .75rem; }
+        [data-application-mode="actuator"] .actuator-sidebar-stop:has(button:not(:disabled)) { display: block; }
+        @media (max-width: 767px) {
+            [data-application-mode="actuator"] #machine-sidebar:not(.actuator-drawer-open) {
+                transform: translateX(-100%);
+                visibility: hidden;
+            }
+            [data-application-mode="actuator"] #machine-sidebar.actuator-drawer-open {
+                transform: translateX(0);
+            }
+            [data-application-mode="actuator"] .actuator-sidebar-stop { display: block; }
+        }
+
+        [data-application-mode="actuator"] .actuator-view-label {
+            display: inline-flex;
+        }
+
+        .actuator-toolbar, .actuator-controls {
+            display: flex;
+            align-items: end;
+            gap: .5rem;
+            flex-wrap: wrap;
+        }
+        .actuator-toolbar { align-items: center; position: sticky; top: 0; z-index: 5; padding-block: .4rem; background: var(--oz-white, #fff); }
+        .actuator-toolbar h2 { margin-right: auto; font-size: 1.125rem; }
+        .actuator-feedback { margin: .5rem 0 .75rem; font-size: .875rem; }
+        .actuator-widgets {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+            grid-auto-rows: minmax(11rem, auto);
+            gap: .875rem;
+        }
+        #actuator-dashboard { container-type: inline-size; }
+        @container (min-width: 45rem) {
+            #actuator-dashboard .actuator-widgets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+            #actuator-dashboard [data-widget-type="slider"], #actuator-dashboard [data-widget-type="sequence"] { grid-column: span 2; }
+        }
+        .actuator-widgets.is-editing {
+            padding: .625rem;
+            border: 1px dashed var(--oz-teal-xlight, #b0cacf);
+            border-radius: 1rem;
+            background: radial-gradient(circle, var(--oz-teal-xlight, #b0cacf) 1px, transparent 1.5px) 0 0 / 12px 12px;
+        }
+        .actuator-card {
+            display: grid;
+            gap: .875rem;
+            min-width: 0;
+            padding: 1rem;
+            border: 1px solid var(--oz-border-soft, #c8dfe2);
+            border-radius: 1rem;
+            background: var(--oz-white, #fff);
+            color: var(--oz-secondary-dark, #004c5b);
+            box-shadow: var(--oz-surface-shadow-soft, 0 4px 14px #004c5b12);
+        }
+        .actuator-tile { grid-template-rows: auto 1fr; }
+        .actuator-card header { display: flex; align-items: center; gap: .625rem; }
+        .actuator-card header h3 { flex: 1; font-size: .875rem; font-weight: 800; }
+        .actuator-axis-label {
+            max-inline-size: 42%; padding: .2rem .5rem; border-radius: 2rem; font-size: .6875rem; font-weight: 700;
+            overflow-wrap: anywhere; background: var(--oz-teal-xlight, #dcebed); color: var(--oz-secondary-dark, #004c5b);
+        }
+        .actuator-icon {
+            display: inline-grid; place-items: center; width: 2rem; height: 2rem; flex: none; border-radius: .7rem;
+            background: var(--oz-teal-xlight, #dcebed); color: var(--oz-secondary-dark, #004c5b);
+        }
+        .actuator-card svg, .actuator-drop-area svg { width: 1.125rem; height: 1.125rem; flex: none; }
+        .actuator-tile-body { display: grid; align-content: space-between; gap: .7rem; min-width: 0; }
+        .actuator-tile-body > span:not(.actuator-icon) { font-size: .75rem; }
+        .actuator-homing-hint:not([hidden]) { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; font-size: .75rem; }
+        #conversational-view { padding-block: .75rem; }
+        .conversational-form, .conversational-code { margin-top: .75rem; }
+        .conversational-table-wrap {
+            overflow-x: auto; border: 1px solid var(--oz-border-soft, #c8dfe2); border-radius: .875rem;
+            background: var(--oz-white, #fff); box-shadow: var(--oz-surface-shadow-soft, 0 4px 14px #004c5b12);
+        }
+        .conversational-table { width: 100%; border-collapse: collapse; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+        .conversational-table thead { background: var(--oz-secondary-dark, #004c5b); color: white; }
+        .conversational-table th, .conversational-table td { padding: .55rem .45rem; text-align: center; }
+        .conversational-table th { white-space: nowrap; font-weight: 750; }
+        .conversational-table th small { display: block; font-size: .65rem; opacity: .85; }
+        .conversational-row + .conversational-row, .conversational-note + .conversational-row { border-top: 1px solid var(--oz-border-soft, #c8dfe2); }
+        .conversational-row:nth-child(even) { background: #f5f9f9; }
+        .conversational-table .is-editing { background: #eaf5f4; }
+        .conversational-table input[type="number"] { min-width: 4.5rem; }
+        .conversational-table .conversational-note td { padding-top: 0; text-align: left; color: var(--oz-secondary-dark, #004c5b); overflow-wrap: anywhere; }
+        .conversational-fields { display: grid; gap: .55rem; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); }
+        .conversational-actions { display: flex; justify-content: flex-end; gap: .25rem; }
+        #conversational-view .conversational-actions .btn { min-height: 38px; padding-inline: .45rem; }
+        .conversational-table td.conversational-empty { padding: 1rem; color: var(--oz-grey-mid, #617276); }
+        .conversational-add { margin-top: .55rem; }
+        .conversational-code pre { overflow: auto; max-height: 18rem; white-space: pre-wrap; }
+        #conversational-view .btn { min-height: 44px; }
+        .actuator-readout, .actuator-step-size {
+            font-size: clamp(1.2rem, 7cqi, 2.1rem); font-weight: 800; line-height: 1.05;
+            letter-spacing: -.045em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+        }
+        .actuator-tile[data-widget-type="position"], .actuator-tile[data-widget-type="timer"] {
+            background: linear-gradient(145deg, var(--oz-secondary-dark, #004c5b), #073540 80%);
+            color: #fff;
+        }
+        .actuator-tile:is([data-widget-type="position"], [data-widget-type="timer"]) header,
+        .actuator-tile:is([data-widget-type="position"], [data-widget-type="timer"]) .text-grey,
+        .actuator-tile:is([data-widget-type="position"], [data-widget-type="timer"]) summary { color: #fff; }
+        .actuator-state { display: flex; align-items: center; gap: .75rem; padding-block: .65rem; }
+        .actuator-state .actuator-readout { font-size: 1.65rem; }
+        .actuator-power { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+        .actuator-power div { display: grid; gap: .2rem; padding: .55rem .65rem; border-radius: .55rem; background: #edf6f6; }
+        .actuator-power span, .actuator-driver-inputs { font-size: .75rem; }
+        .actuator-power strong { font-variant-numeric: tabular-nums; }
+        .actuator-driver-inputs { display: grid; }
+        .actuator-driver-inputs > div { display: flex; justify-content: space-between; align-items: center; gap: .5rem; min-height: 2rem; font-weight: 650; }
+        .actuator-driver-inputs > div + div { border-top: 1px solid var(--oz-border-soft, #e6eeee); }
+        .actuator-home-rows > div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; padding-block: .3rem; }
+        .actuator-led { width: .65rem; height: .65rem; border-radius: 100%; background: #87999b; box-shadow: 0 0 0 .35rem #87999b21; flex: none; }
+        [data-state="Idle"] .actuator-led { background: #1a9866; box-shadow: 0 0 0 .35rem #1a98662b; }
+        [data-state="Alarm"] .actuator-led { background: #d43938; box-shadow: 0 0 0 .35rem #d439382b; }
+        :is([data-state="Jog"],[data-state="Run"],[data-state="Home"]) .actuator-led { background: #f76509; box-shadow: 0 0 0 .35rem #f765092b; }
+        .actuator-scale {
+            position: relative; min-height: .875rem; margin-inline: .2rem;
+            background: repeating-linear-gradient(90deg, #ffffff72 0 1px, transparent 1px 10%) left bottom / 100% 60% no-repeat;
+            border-bottom: 1px solid #ffffff75;
+        }
+        .actuator-scale span { position: absolute; inset: 0 auto 0 var(--position); width: .2rem; background: #ff8334; border-radius: 1rem; }
+        .actuator-position-row { display: grid; gap: .45rem; justify-items: start; }
+        .actuator-position-row + .actuator-position-row { border-top: 1px solid #ffffff45; padding-top: .7rem; }
+        .actuator-position-row .actuator-axis-label { max-inline-size: 100%; }
+        .actuator-position-row .actuator-scale { justify-self: stretch; }
+        .actuator-position-row [data-homed] { font-size: .75rem; }
+        .actuator-timer-dial {
+            --elapsed: 0%;
+            position: relative; display: grid; place-items: center; justify-self: center; isolation: isolate;
+            width: 6.75rem; aspect-ratio: 1; border-radius: 50%;
+            background: conic-gradient(#ff8334 var(--elapsed), #ffffff25 0);
+        }
+        .actuator-timer-dial::before { content: ''; position: absolute; inset: .28rem; border-radius: 50%; background: #073e49; z-index: -1; }
+        .actuator-timer-dial .actuator-readout { font-size: 1.65rem; white-space: nowrap; }
+        .actuator-tile.is-armed .actuator-timer-dial { --elapsed: 100%; }
+        .actuator-editor { margin-bottom: .75rem; }
+        .actuator-edit-hint { display: flex; gap: .5rem; align-items: center; font-size: .8125rem; font-weight: 650; }
+        .actuator-card summary { cursor: pointer; width: fit-content; font-size: .75rem; font-weight: 750; padding-block: .35rem; }
+        .actuator-card details[open] > :not(summary) { margin-top: .55rem; }
+        .actuator-axis-config { display: grid; gap: .5rem; }
+        .actuator-field { display: grid; gap: .25rem; min-width: 0; font-size: .75rem; font-weight: 700; }
+        .actuator-field input:not([type="range"]), .actuator-field select { min-height: 44px; }
+        .actuator-axis-config .actuator-field { flex: 1 1 7rem; }
+        #actuator-dashboard .btn, #actuator-sidebar .btn { min-height: 44px; white-space: normal; }
+        .actuator-equal > button { flex: 1; }
+        .actuator-card [data-hold], .actuator-card [data-drag-header] { touch-action: none; user-select: none; }
+        .actuator-card [data-drag-header], .actuator-card [data-drag] { cursor: grab; }
+        .actuator-card [data-drag].btn, .actuator-card [data-action="remove"].btn, .actuator-card [data-action="presets-config"].btn, .actuator-card [data-action="widget-settings"].btn {
+            min-height: 44px; min-width: 44px; padding: 0; display: grid; place-items: center;
+        }
+        .actuator-card [data-action="remove"].btn { cursor: pointer; }
+        .actuator-card [data-hold] { display: grid; justify-items: center; gap: .25rem; min-height: 4.5rem !important; }
+        .actuator-card [data-hold] svg { width: 1.6rem; height: 1.6rem; }
+        .actuator-step-size { flex: 2; text-align: center; }
+        .actuator-step-size small { display: block; font-size: .625rem; letter-spacing: 0; }
+        .actuator-tile.actuator-dragging { display: none; }
+        .actuator-drop-target { outline: 2px solid var(--color-primary, #ff6600); outline-offset: 2px; }
+        .actuator-tile.actuator-drag-ghost {
+            position: fixed; top: 0; left: 0; z-index: 5000; pointer-events: none;
+            opacity: .96; cursor: grabbing; box-shadow: 0 20px 48px #002e4260, 0 3px 8px #002e4244;
+            outline: 1px solid #f76509; transform: rotate(-1deg);
+        }
+        .actuator-drag-placeholder { border: 2px dashed #f76509; border-radius: 1rem; background: #fff1e6c9; }
+        .actuator-drag-tray {
+            position: fixed; inset: auto .875rem max(.875rem, env(safe-area-inset-bottom)) auto; z-index: 5001;
+            display: flex; flex-wrap: wrap; gap: .5rem; padding: .5rem; border-radius: .875rem;
+            background: #004c5b; box-shadow: 0 8px 24px #002e4240;
+        }
+        .actuator-drag-tray span { padding: .75rem; color: #fff; border: 1px dashed #a9d0d5; border-radius: .5rem; font-size: .75rem; font-weight: 750; }
+        .actuator-drag-tray .actuator-drop-target { background: #934013; }
+        .actuator-card [type="range"] { min-height: 44px; width: 100%; accent-color: var(--color-primary, #ff6600); }
+        .actuator-range-labels { display: flex; justify-content: space-between; gap: .5rem; margin-top: -.55rem; font-size: .6875rem; font-variant-numeric: tabular-nums; }
+        .actuator-slider-footer { align-items: center; justify-content: space-between; }
+        .actuator-slider-footer strong { font-size: .875rem; }
+        .actuator-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); gap: .5rem; }
+        .actuator-presets [data-action="preset"] { display: grid; justify-items: start; gap: .25rem; padding: .6rem .7rem; text-align: left; }
+        .actuator-presets [data-action="preset"] strong { font-size: 1rem; font-variant-numeric: tabular-nums; }
+        .actuator-presets [aria-current="true"].btn {
+            opacity: 1; border-color: var(--oz-teal-brand, #449d9f); background: #e1f3ef;
+            color: #004c5b; box-shadow: inset .2rem 0 var(--oz-teal-brand, #449d9f);
+        }
+        .actuator-preset-feedback { display: grid; gap: .175rem; }
+        .actuator-preset-feedback strong { font-size: 1.1rem; }
+        .actuator-preset-feedback span { font-size: .75rem; }
+        .actuator-preset-config:not([hidden]) { display: grid; gap: .5rem; padding-top: .5rem; border-top: 1px solid var(--oz-border-soft, #c8dfe2); }
+        .actuator-preset-config-row { display: grid; gap: .5rem; padding: .65rem; border-radius: .65rem; background: #f1f7f7; }
+        .actuator-preset-config-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .actuator-preset-config [data-preset-status]:empty { display: none; }
+        .actuator-preset-count { margin-right: auto; align-self: center; font-size: .8125rem; white-space: nowrap; }
+        .actuator-sidebar-widgets { grid-template-columns: minmax(0, 1fr); }
+        .actuator-drop-area {
+            display: none; place-content: center; justify-items: center; min-height: 6rem; gap: .4rem;
+            background: var(--oz-white, #fff); color: var(--oz-secondary-dark, #004c5b); font-size: .75rem; font-weight: 750;
+            padding: .875rem; border: 1px dashed var(--oz-teal-xlight, #b0cacf); border-radius: 1rem;
+        }
+        .actuator-drag-active .actuator-drop-area { display: grid; }
+        .actuator-tile input[name="target"] { font-size: 1.375rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+        .actuator-dialog .oz-modal__body { display: grid; gap: .75rem; }
+        .actuator-dialog--gallery .oz-modal__dialog { max-width: 58rem; }
+        .actuator-gallery {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+            gap: .875rem;
+            align-items: stretch;
+        }
+        .actuator-gallery-card {
+            display: flex;
+            flex-direction: column;
+            gap: .45rem;
+            padding: .65rem;
+            border: 1px solid #dce9ec;
+            border-radius: 1rem;
+            background: #fff;
+            color: #004b5c;
+        }
+        .actuator-gallery-card h4 { font-size: .875rem; font-weight: 700; }
+        .actuator-gallery-card p { font-size: .75rem; color: #536877; margin-bottom: .35rem; }
+        .actuator-gallery-actions { display: flex; flex-wrap: wrap; gap: .375rem; margin-top: auto; }
+        .actuator-gallery-actions .btn { flex: 1 0 auto; min-height: 44px; padding-inline: .45rem; font-size: .75rem; }
+        .actuator-preview {
+            position: relative;
+            display: grid;
+            place-content: center;
+            justify-items: center;
+            gap: .3rem;
+            min-height: 7.25rem;
+            padding: 1.75rem .5rem .5rem;
+            border-radius: .65rem;
+            background: #edf6f7;
+            font-size: .75rem;
+            text-align: center;
+            line-height: 1.2;
+        }
+        .actuator-preview--position, .actuator-preview--timer { background: #073d49; color: white; }
+        .actuator-preview strong { font-size: 1.45rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+        .actuator-preview small { font-size: .65em; }
+        .actuator-preview b { display: inline-block; padding: .3rem .45rem; border-radius: .45rem; background: white; color: #004b5c; }
+        .actuator-preview-icon {
+            position: absolute;
+            top: .45rem;
+            left: .45rem;
+            padding: .3rem;
+            border-radius: .4rem;
+            background: white;
+            color: #004b5c;
+        }
+        .actuator-preview-icon svg { display: block; width: .9rem; height: .9rem; }
+        .actuator-preview-dot { display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: #168359; }
+        .actuator-preview meter { width: 9rem; max-width: 100%; }
+        .actuator-dialog--keypad .oz-modal__dialog {
+            max-width: 19rem;
+            border-radius: 1rem;
+            box-shadow: 0 14px 40px rgba(13, 31, 34, .22);
+        }
+        .actuator-dialog--keypad .oz-modal__header,
+        .actuator-dialog--keypad .oz-modal__body,
+        .actuator-dialog--keypad .oz-modal__footer { padding-inline: 1rem; }
+        .actuator-dialog--keypad input[name="keypad-target"] {
+            min-height: 48px; font-size: 1.6rem; font-weight: 750; font-variant-numeric: tabular-nums; text-align: right;
+        }
+        .actuator-keypad { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; }
+        .actuator-dialog--keypad .actuator-keypad .btn {
+            min-height: 52px; padding: .25rem; border-radius: 12px;
+            border: 1px solid var(--oz-teal-xlight, #dcebed);
+            background: #edf6f6; color: var(--oz-secondary-dark, #004c5b);
+            box-shadow: 0 3px 6px rgba(13, 31, 34, .07);
+            font-size: 1.2rem; font-weight: 750;
+        }
+        .actuator-dialog--keypad .actuator-keypad .btn:hover { background: #dcebed; }
+        .actuator-dialog--keypad .actuator-keypad .btn:active { transform: translateY(1px); box-shadow: none; }
+        .actuator-keypad [data-key="Clear"] { grid-column: span 2; }
+        .actuator-dialog--keypad .actuator-keypad [data-key="Clear"] { font-size: .875rem; }
+        .actuator-schedule-switch { display: flex; align-items: center; gap: .6rem; min-height: 44px; font-weight: 700; }
+        .actuator-schedule-switch input { width: 1.1rem; height: 1.1rem; accent-color: var(--oz-primary, #ff6600); }
+        .actuator-dialog [data-schedule-error]:empty { display: none; }
+        .actuator-dialog [data-schedule-error] { color: #a1261c; }
+        .actuator-sequence { display: flex; flex-wrap: wrap; gap: .375rem; margin: 0; padding: 0; list-style: none; }
+        .actuator-sequence li { display: grid; gap: .2rem; background: #f1f7f7; border: 1px solid #dcebed; border-radius: .6rem; padding: .45rem .65rem; }
+        .actuator-sequence li > span { font-size: .65rem; font-weight: 750; }
+        .actuator-sequence [aria-current="step"] { border-color: #ff6600; background: #fff2e9; }
+
         #viewer-view canvas {
             outline: none;
         }
@@ -383,9 +686,9 @@
                       <i data-lucide="unlock" style="width:12px;height:12px"></i> Unlock
                     </button>
 
-                    <button id="btn-reset" data-duet-unsupported class="btn flex-1 shadow-sm" onclick="sendRealtimeWithToast('\x18', 'Reset sent', 'refresh-cw')" title="Soft Reset"
+                    <button id="btn-reset" data-duet-unsupported class="btn flex-1 shadow-sm" onclick="sendRealtimeWithToast('\x18', 'Reset sent', 'refresh-cw')" title="Soft Reset" aria-label="Soft Reset"
                         disabled>
-                        <i data-lucide="octagon-alert" ></i>Reset
+                        <i data-lucide="octagon-alert" aria-hidden="true"></i><span class="reset-label">Reset</span>
                     </button>
                     <button type="button" data-duet-only class="btn btn-danger flex-1 shadow-sm"
                         onclick="if (window.ws?.isConnected) window.ws.sendCommand('M112').catch(error => window.ws.emit('error', error))">
@@ -402,7 +705,7 @@
                 <!-- DRO Panel -->
                 <div class="dro-panel machine-sidebar-panel machine-sidebar-panel--dro">
                     <!-- Status Row: machine state + accessory toggles -->
-                    <div class="flex items-center justify-between pb-2 border-b border-white/10 mb-1.5">
+                    <div id="machine-status-row" class="flex items-center justify-between pb-2 border-b border-white/10 mb-1.5">
                         <span id="machine-state" class="machine-status-pill text-center">Unknown</span>
                         <div class="flex items-center gap-1">
                             <button id="acc-spindle" data-duet-unsupported class="dro-accessory-btn" onclick="window.dro.toggleAccessory('S')" title="Spindle">
@@ -717,6 +1020,7 @@
                 </div>
 
 
+                <section id="actuator-sidebar" aria-label="Actuator sidebar widgets"></section>
             </div> <!-- End Machine Controls (id="machine-controls") -->
 
         </aside>
@@ -753,7 +1057,11 @@
 
                     <!-- Scrollable Tabs Container -->
                     <div id="tabs-scroll-container" class="flex-1 flex overflow-x-auto no-scrollbar scroll-smooth">
-                        <button class="tab-btn active" data-tab="viewer-view" onclick="switchTab('viewer-view', this)"><i data-lucide="box"></i>3D Preview</button>
+                        <button class="tab-btn active" data-tab="viewer-view" onclick="switchTab('viewer-view', this)">
+                            <span class="cnc-view-label inline-flex items-center gap-2"><i data-lucide="box"></i>3D Preview</span>
+                            <span class="actuator-view-label items-center gap-2"><i data-lucide="layout-dashboard"></i>Actuator Dashboard</span>
+                        </button>
+                        <button class="tab-btn" data-tab="conversational-view" onclick="switchTab('conversational-view', this)"><i data-lucide="list-ordered"></i>Conversational</button>
                         <button class="tab-btn" data-tab="editor-view" onclick="switchTab('editor-view', this)"><i data-lucide="square-code"></i>Editor</button>
                         <button class="tab-btn" data-tab="probe-view" onclick="switchTab('probe-view', this)"><i data-lucide="crosshair"></i>Probe</button>
                         <button class="tab-btn" data-tab="macros-view" onclick="switchTab('macros-view', this)"><i data-lucide="zap"></i>Macros</button>
@@ -783,10 +1091,12 @@
 
             <!-- Content -->
             <div id="main-content-area" class="flex-1 relative overflow-hidden">
+                <section id="conversational-view" class="tab-pane hidden w-full h-full bg-grey-bg overflow-y-auto tab-shell-padding" aria-label="Conversational"></section>
                 <!-- Added overflow-hidden here for strict constraint -->
 
                 <!-- 3D Viewer (Default) -->
                 <div id="viewer-view" class="tab-pane w-full h-full relative bg-grey-bg overflow-hidden">
+                    <section id="actuator-dashboard" class="h-full overflow-y-auto tab-shell-padding" aria-labelledby="actuator-dashboard-title"></section>
                     <div id="viewer-container" class="absolute inset-0 overflow-hidden bg-white"></div>
 
                     <!-- Progress Overlay -->
@@ -1756,7 +2066,7 @@
                                                 </fieldset>
                                             </div>
 
-                                            <button class="btn btn-primary shadow-soft w-full h-12" data-analytics-tool="bowl cutter" onclick="window.bowlCutter.generate()"><i data-lucide="check" ></i> Generate G-Code</button>
+                                            <button class="btn btn-primary shadow-soft w-full h-12" onclick="window.bowlCutter.generate()"><i data-lucide="check" ></i> Generate G-Code</button>
                                         </div>
 
                                         <div class="space-y-6">
@@ -1980,7 +2290,7 @@
                                     <button class="btn btn-secondary flex-1" data-grblhal-only onclick="window.configWizard.showWizard()">
                                         <i data-lucide="wand" ></i> Wizard
                                     </button>
-                                    <button id="settings-firmware-button" data-grblhal-only class="btn btn-secondary flex-1" onclick="window.firmwareFlasher.showModal()">
+                                    <button id="settings-firmware-button" class="btn btn-secondary flex-1" onclick="window.firmwareFlasher.showModal()">
                                         <i data-lucide="cpu" ></i> Firmware
                                         <span id="settings-firmware-update-badge" class="hidden rounded-full bg-primary px-1.5 py-0.5 text-[9px] font-bold leading-none text-white">New</span>
                                     </button>
@@ -2878,10 +3188,12 @@
                     <ul class="list-disc pl-5 mt-2 space-y-1">
                         <li>App use, sessions, jobs, connections and software updates.</li>
                         <li>Controller type, firmware and updates, alarms, errors and macro command codes.</li>
+                        <li>Board model and a derived controller ID to recognise the same CNC across devices. The raw MAC address stays on your device.</li>
                         <li>PostHog EU groups activity by a random installation ID and estimates location from your IP address.</li>
                     </ul>
                 </details>
                 <p id="analytics-status"></p>
+                <a id="analytics-privacy-policy" href="https://control.ooznest.co.uk/download/privacy" target="_blank" rel="noopener noreferrer" class="underline">Privacy policy</a>
             </div>
             <div class="oz-modal__footer oz-modal__footer--actions">
                 <button id="analytics-decline" type="button" class="btn btn-secondary flex-1" data-modal-primary>Decline analytics</button>
@@ -3278,6 +3590,10 @@
         }
 
         function switchTab(targetId, btn) {
+            if (targetId === 'tools-view' && document.documentElement.dataset.applicationMode === 'actuator') {
+                targetId = 'viewer-view';
+                btn = null;
+            }
             // 1. Hide all panes
             // 1. Hide all panes
             document.querySelectorAll('.tab-pane').forEach(el => el.classList.add('hidden'));
@@ -3324,7 +3640,10 @@
 
         function toggleMachineSidebar() {
             const sidebar = document.getElementById('machine-sidebar');
-            if (sidebar) sidebar.classList.toggle('open');
+            if (!sidebar) return;
+            const actuator = document.documentElement.dataset.applicationMode === 'actuator';
+            sidebar.classList.toggle(actuator ? 'actuator-drawer-open' : 'open');
+            if (actuator) window.dispatchEvent(new Event('actuator-sidebar-toggled'));
         }
 
         // New function to scroll the tabs
@@ -3438,38 +3757,40 @@
     <script type="module">
         import { WebSerial } from './js/machine/webserial.js?v=20261016';
         import { GCodeViewer } from './js/viewer/3dview.js?v=20260828a';
-        import { ProbeHandler } from './js/machine/probe.js?v=20261116-duet';
+        import { ProbeHandler } from './js/machine/probe.js?v=tool-usage-1';
         import { SDCardHandler } from './js/features/sdcard.js?v=20260831a';
-        import { AlarmsAndErrors } from './js/ui/alarms_and_errors.js';
+        import { AlarmsAndErrors } from './js/ui/alarms_and_errors.js?v=z2-alarm-15-wiring';
         import { DROHandler } from './js/machine/dro.js?v=20260901a';
-        import { GrblSettings } from './js/machine/grbl_settings.js?v=20261016';
+        import { GrblSettings } from './js/machine/grbl_settings.js?v=20261214-review3';
+        import { ActuatorDashboard } from './js/features/actuator-dashboard.js?v=20261208-gallery';
+        import { ActuatorConversational } from './js/features/actuator-conversational.js?v=20261208-aux';
         import { AppStore } from './js/core/store.js';
-        import { SurfacingHandler } from './js/features/tools/surfacing.js?v=20260901b';
+        import { SurfacingHandler } from './js/features/tools/surfacing.js?v=tool-usage-1';
         import { MacroHandler } from './js/features/macros.js';
         import { ToolsHandler } from './js/features/tools/tools.js';
         import { TroubleshootingHandler } from './js/ui/troubleshooting.js?v=20260901a';
-        import { TroubleshootingInfoView } from './js/ui/troubleshooting-info.js?v=20261111a';
-        import { CalibrationHandler } from './js/features/calibration.js?v=20261104a';
-        import { ConfigWizard } from './js/features/config-wizard.js?v=20260901b';
-        import { FirmwareFlasher } from './js/features/firmware-flasher.js?v=release-telemetry-1';
-        import { FirmwareVersionChecker } from './js/features/firmware-version.js?v=20260831e';
+        import { TroubleshootingInfoView } from './js/ui/troubleshooting-info.js?v=20261123-ethernet2';
+        import { CalibrationHandler } from './js/features/calibration.js?v=20261123-toolheads';
+        import { ConfigWizard } from './js/features/config-wizard.js?v=20261123-toolheads4';
+        import { FirmwareFlasher } from './js/features/firmware-flasher.js?v=20261214-custom2';
+        import { FirmwareVersionChecker } from './js/features/firmware-version.js?v=tool-usage-1';
         import { GCodeEditor } from './js/editor/editor.js';
         import { initializeApp } from './js/core/init.js';
-        import { SpoilboardGridHandler } from './js/features/tools/spoilboard-grid.js';
-        import { BowlCutter } from './js/features/tools/bowl-cutter.js?v=20261111a';
-        import { GamepadController } from './js/features/gamepad.js?v=20261111a';
+        import { SpoilboardGridHandler } from './js/features/tools/spoilboard-grid.js?v=tool-usage-1';
+        import { BowlCutter } from './js/features/tools/bowl-cutter.js?v=tool-usage-1';
+        import { GamepadController } from './js/features/gamepad.js?v=20261214-z-jog';
         import './js/ui/modal.js';
-        import './js/features/analytics.js?v=release-telemetry-1';
+        import './js/features/analytics.js?v=controllers-1';
 
         // Import new modules
-        import './js/ui/ui.js?v=20261116-duet-settings';
-        import './js/features/job-control.js?v=release-telemetry-1';
+        import './js/ui/ui.js';
+        import './js/features/job-control.js?v=job-api-1-conversational';
         import './js/machine/jogging.js';
         import './js/ui/console.js?v=2';
         import './js/editor/editor-integration.js';
         import './js/ui/camera-controls.js';
-        import './js/machine/line-processor.js';
-        import { ConnectionManager } from './js/machine/connection-manager.js?v=20261116-duet-probe';
+        import './js/machine/line-processor.js?v=error-command-1';
+        import { ConnectionManager } from './js/machine/connection-manager.js?v=job-api-1';
 
         // Globals
         const webSerial = new WebSerial();
@@ -3568,6 +3889,8 @@
             const grblSettings = new GrblSettings(ws, window.term);
             window.grblSettings = grblSettings;
             grblSettings.init('grbl-settings-container');
+            const actuatorDashboard = new ActuatorDashboard(document.getElementById('actuator-dashboard'), document.getElementById('actuator-sidebar'), ws, grblSettings, store);
+            new ActuatorConversational(document.getElementById('conversational-view'), actuatorDashboard, store);
 
             // Store and handle G-Code content
             window.loadGCode = function (content, filename, remoteSync = false) {
@@ -3739,7 +4062,7 @@
         };
 
         document.addEventListener('contextmenu', (e) => {
-            const btn = e.target.closest('.jog-btn, .jog-btn-extra, .dro-zero-btn, .dro-sub-btn, #btn-reset, #btn-connect, .tab-btn, .overlay-btn, [onmousedown]');
+            const btn = e.target.closest('.jog-btn, .jog-btn-extra, .dro-zero-btn, .dro-sub-btn, #btn-reset, #btn-connect, .tab-btn, .overlay-btn, [onmousedown], [data-hold], [data-drag]');
             if (btn) e.preventDefault();
         });
 
@@ -3784,8 +4107,14 @@
             if (window.grblSettings?.syncEmptyState) window.grblSettings.syncEmptyState();
             window.dispatchEvent(new CustomEvent('machine-connection-changed', { detail: { connected: false } }));
         });
+        let rejectedCommand;
+        window.ws.on('command-result', ({ command, response }) => {
+            rejectedCommand = /^error:20$/i.test(response.trim()) ? command : undefined;
+        });
         window.ws.on('line', (line) => {
-            window.lineProcessor.processLine(line);
+            const command = rejectedCommand;
+            rejectedCommand = undefined;
+            window.lineProcessor.processLine(line, command);
             if (window.toolsHandler) window.toolsHandler.handleLine(line);
         });
         window.ws.on('sent', (line) => {

@@ -37,4 +37,7 @@
         <icon density="xxhdpi" src="resources/android/icon/drawable-xxhdpi-icon.png" />
 
     </platform>
+    <platform name="ios">
+        <preference name="deployment-target" value="15.0" />
+    </platform>
 </widget>

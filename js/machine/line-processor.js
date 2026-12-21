@@ -88,10 +88,12 @@ class LineProcessor {
      * Process a line from serial input
      * @param {string} line - Line to process
      */
-    processLine(line) {
+    processLine(line, command) {
         if (!line) return;
         line = line.trim();
         this.lastRxAt = Date.now();
+        window.reportAnalyticsControllerLine?.(line);
+        if (/^(Grbl|grblHAL)/i.test(line)) window.jobController?.handleApiStatus?.(line);
 
         window.uiManager?.handleFirmwareIdentification(line);
 
@@ -182,7 +184,7 @@ class LineProcessor {
                 code: Number(diagnostic[2])
             });
         }
-        const report = window.reporter.handleLine(line);
+        const report = window.reporter.handleLine(line, command);
         if (report) {
             if (typeof report === 'string') window.term.writeln(report);
             // Don't return for active alarm/error reports — job controller needs to see them
@@ -195,6 +197,7 @@ class LineProcessor {
 
         // Status reports
         if (line.startsWith('<')) {
+            window.jobController?.handleApiStatus?.(line);
             if (window.userRequestedStatus) {
                 window.term.writeln(line);
                 window.userRequestedStatus = false;

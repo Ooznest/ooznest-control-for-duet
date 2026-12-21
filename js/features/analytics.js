@@ -1,29 +1,74 @@
 import { registerModal } from '../ui/modal.js';
 
-// Set this to the public project token from the Ooznest PostHog EU project.
-const projectToken = 'phc_CrMGPrEUx5fGfBEGsYUGUAMhqeK53peawNxrwYSTByHd';
-const configured = projectToken.startsWith('phc_');
-const noticeVersion = 8;
-const consentKey = 'ooznest.analytics-consent';
+import { consentKey, noticeVersion, readConsent, createAnalyticsTransport } from './analytics-transport.js';
+
+const configured = true;
 const modal = registerModal('analytics-consent');
 const allow = document.getElementById('analytics-allow');
 const decline = document.getElementById('analytics-decline');
 const status = document.getElementById('analytics-status');
-const pendingRequests = new Set();
+const transport = createAnalyticsTransport('app');
 let reportedOpen = false;
-let sessionId;
+const analyticsJobs = new Map();
 const runtime = window.electron?.isElectron ? 'electron' : window.cordova ? 'cordova' : 'web';
+let controller = {};
+let controllerTimer;
+let controllerGeneration = 0;
+let lastControllerReport;
 
-function readConsent() {
-    try {
-        const choice = JSON.parse(localStorage.getItem(consentKey));
-        if (choice?.version === noticeVersion && typeof choice.allowed === 'boolean' &&
-            (!choice.allowed || typeof choice.installationId === 'string')) return choice;
-    } catch {
-        // If storage is unavailable, analytics stays off.
-    }
-    return null;
+function controllerProperties() {
+    if (!window.ws?.isConnected) return {};
+    const choice = readConsent();
+    if (choice?.allowed !== true) return {};
+    const board = controller.board || 'unknown';
+    const type = window.ws.type;
+    const medium = ['usb', 'webserial'].includes(type) ? 'USB' : window.ws.analyticsNetworkMedium || 'unknown';
+    return { ...controller.firmware, controller_board: board, connection_medium: medium,
+        controller_id: controller.id || `installation:${choice.installationId}:${board}`,
+        controller_identity_basis: controller.id ? 'mac_sha256' : 'installation_board' };
 }
+
+async function reportController() {
+    if (readConsent()?.allowed !== true || !window.ws?.isConnected) return;
+    const generation = controllerGeneration;
+    const owner = readConsent().installationId;
+    const mac = controller.mac;
+    if (mac && !controller.id && crypto.subtle) {
+        try {
+            const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`ooznest-controller:v1:${mac}`));
+            if (generation !== controllerGeneration || mac !== controller.mac || readConsent()?.installationId !== owner) return;
+            controller.id = 'mac:' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+        } catch { /* Without secure hashing, use the installation fallback. Never send the MAC. */ }
+    }
+    if (generation !== controllerGeneration || readConsent()?.installationId !== owner) return;
+    const properties = controllerProperties();
+    const key = JSON.stringify(properties);
+    if (properties.controller_id && key !== lastControllerReport && capture('controller observed', properties)) lastControllerReport = key;
+}
+
+window.resetAnalyticsController = () => {
+    clearTimeout(controllerTimer);
+    controllerGeneration++;
+    controller = {};
+    lastControllerReport = undefined;
+};
+window.reportAnalyticsControllerLine = line => {
+    if (!window.ws?.isConnected) return;
+    const board = line.match(/^\[BOARD:([A-Za-z0-9][A-Za-z0-9 ._()+/@-]{0,95})\]$/i);
+    const mac = line.match(/^\[MAC:((?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2})\]$/i);
+    if (board) controller.board = board[1].trim();
+    if (mac) {
+        const normalized = mac[1].replace(/-/g, ':').toLowerCase();
+        if (normalized !== '00:00:00:00:00:00' && normalized !== 'ff:ff:ff:ff:ff:ff') {
+            if (controller.mac !== normalized) controller.id = undefined;
+            controller.mac = normalized;
+        }
+    }
+    if (board || mac || line.startsWith('[VER:')) {
+        clearTimeout(controllerTimer);
+        controllerTimer = setTimeout(() => void reportController(), 500);
+    }
+};
 
 function reportOpen() {
     if (reportedOpen || !capture('app opened')) return;
@@ -34,40 +79,36 @@ function reportOpen() {
 }
 
 function capture(event, properties = {}) {
-    const choice = readConsent();
-    if (!configured || choice?.allowed !== true) return false;
-    sessionId ??= crypto.randomUUID();
-    const agent = navigator.userAgent;
-    const os = /Android/i.test(agent) ? 'Android' : /iPhone|iPad|iPod/i.test(agent) ? 'iOS'
-        : /Windows/i.test(agent) ? 'Windows' : /Macintosh/i.test(agent) ? 'macOS'
-        : /Linux/i.test(agent) ? 'Linux' : 'Other';
-    const request = new AbortController();
-    pendingRequests.add(request);
-    void fetch('https://eu.i.posthog.com/i/v0/e', {
-        method: 'POST',
-        credentials: 'omit',
-        referrerPolicy: 'no-referrer',
-        signal: request.signal,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            api_key: projectToken,
-            event,
-            properties: {
-                ...properties,
-                app_edition: 'duet',
-                app_version: document.title.match(/\bv?(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)$/)?.[1],
-                runtime,
-                os,
-                distinct_id: choice.installationId,
-                $session_id: sessionId,
-                $os: os,
-                $process_person_profile: event === 'app opened' || event === '$pageview',
-                $geoip_disable: event !== 'app opened' && event !== '$pageview'
+    if (readConsent()?.allowed !== true) return false;
+    properties = { ...properties, ...controllerProperties(), app_edition: 'duet' };
+    const source = properties.source;
+    if (event === 'job started') analyticsJobs.set(source, { id: crypto.randomUUID(), started: Date.now() });
+    if (event.startsWith('job ') || event === 'SD job returned idle') {
+        const job = analyticsJobs.get(source);
+        properties = { ...properties, job_id: job?.id, start_observed: !!job,
+            duration_seconds: job ? Math.max(0, Math.round((Date.now() - job.started) / 1000)) : undefined };
+    }
+    if (!transport.capture(event, properties)) return false;
+    // Record meaningful active days without sending a background heartbeat.
+    if (event !== '$pageview') {
+        const choice = readConsent();
+        const day = new Date().toISOString().slice(0, 10);
+        try {
+            const key = 'ooznest.analytics-milestones';
+            let state = JSON.parse(localStorage.getItem(key));
+            if (state?.owner !== choice.installationId) state = { owner: choice.installationId };
+            if (!state.firstOpen) {
+                transport.capture('app first observed');
+                state.firstOpen = day;
             }
-        })
-    }).catch(() => {}).finally(() => {
-        pendingRequests.delete(request);
-    });
+            if (state.activeDay !== day) {
+                transport.capture('app active day');
+                state.activeDay = day;
+            }
+            localStorage.setItem(key, JSON.stringify(state));
+        } catch { /* Missing local milestones must not block the app. */ }
+    }
+    if (['job completed', 'job stream finished', 'job aborted', 'job observation lost', 'SD job returned idle'].includes(event)) analyticsJobs.delete(source);
     return true;
 }
 
@@ -78,16 +119,15 @@ window.reportAnalyticsFirmware = (family, version, buildSource) => {
         /^(?:\d{8}|\d+(?:\.\d+){1,3}[a-z]?(?:[-+]\d{8}|-?(?:beta|rc)\d+)?)$/i.test(version)
         ? version : 'unknown';
     const properties = { controller_family: family, firmware_version: firmwareVersion, build_source: buildSource };
+    controller.firmware = properties;
     const key = JSON.stringify(properties);
     if (lastFirmwareReport !== key && capture('controller firmware detected', properties)) lastFirmwareReport = key;
 };
 
 document.addEventListener('click', (event) => {
-    const button = event.target.closest('#surf-generate-btn, #sg-generate-btn, .probe-btn, [data-analytics-tool]');
+    const button = event.target.closest('[data-analytics-tool]');
     if (!button || button.disabled) return;
-    const tool = button.dataset.analyticsTool || (button.id === 'surf-generate-btn' ? 'surfacing'
-        : button.id === 'sg-generate-btn' ? 'spoilboard grid' : 'probing');
-    capture('tool action selected', { tool });
+    capture('tool action selected', { tool: button.dataset.analyticsTool });
 });
 
 function showConsent() {
@@ -102,32 +142,40 @@ function showConsent() {
 
 function saveConsent(allowed) {
     if (allowed && allow.disabled) return;
+    const previous = readConsent();
     if (!allowed) {
-        sessionId = undefined;
+        controllerGeneration++;
+        controller.id = undefined;
+        lastControllerReport = undefined;
+        transport.cancel();
         reportedOpen = false;
-        for (const request of pendingRequests) request.abort();
+        analyticsJobs.clear();
     }
     try {
-        if (!allowed) localStorage.removeItem(consentKey);
+        if (!allowed) {
+            localStorage.removeItem(consentKey);
+            localStorage.removeItem('ooznest.analytics-milestones');
+        }
         localStorage.setItem(consentKey, JSON.stringify({
             allowed,
-            installationId: allowed ? crypto.randomUUID() : undefined,
+            installationId: allowed ? previous?.allowed ? previous.installationId : crypto.randomUUID() : undefined,
             version: noticeVersion,
             recordedAt: new Date().toISOString()
         }));
     } catch {
+        transport.cancel();
         status.textContent = 'Could not save your choice. Analytics is off for this session.';
         reportedOpen = true;
         return;
     }
     modal.hide();
-    if (allowed) reportOpen();
+    if (allowed) { transport.resume(); reportOpen(); void reportController(); }
 }
 
 modal.root.addEventListener('keydown', (event) => {
     if (event.key !== 'Tab') return;
     event.preventDefault();
-    const controls = [document.getElementById('analytics-details-toggle'), decline, allow]
+    const controls = [document.getElementById('analytics-details-toggle'), document.getElementById('analytics-privacy-policy'), decline, allow]
         .filter(control => !control.disabled);
     const current = controls.indexOf(document.activeElement);
     const step = event.shiftKey ? -1 : 1;
@@ -138,7 +186,10 @@ decline.addEventListener('click', () => saveConsent(false));
 allow.addEventListener('click', () => saveConsent(true));
 window.addEventListener('storage', (event) => {
     if ((event.key === consentKey || event.key === null) && readConsent()?.allowed !== true) {
-        for (const request of pendingRequests) request.abort();
+        transport.cancel();
+        controllerGeneration++;
+        controller.id = undefined;
+        lastControllerReport = undefined;
     }
 });
 

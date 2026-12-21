@@ -221,14 +221,20 @@ async function loadEsptool() {
     return import('esptool-js');
 }
 
-async function loadFirmwareImages(baseDir, firmwareKey) {
+async function loadFirmwareImages(baseDir, firmwareKey, customFirmware) {
     const firmwareDir = path.join(baseDir, 'firmware');
-    const firmwareFile = FIRMWARE_FILE_MAP[firmwareKey] || `${firmwareKey}.bin`;
+    const firmwareFile = FIRMWARE_FILE_MAP[firmwareKey];
+    let custom;
+    if (firmwareKey === 'custom') {
+        if (typeof customFirmware !== 'string' || customFirmware.length > 2796204 || !/^[A-Za-z0-9+/]+={0,2}$/.test(customFirmware)) throw new Error('Invalid custom firmware data.');
+        custom = Buffer.from(customFirmware, 'base64');
+        if (custom.length < 256 || custom.length > 2097152 || custom[0] !== 0xe9 || custom.readUInt16LE(12) !== 9 || custom.readUInt32LE(32) !== 0xabcd5432) throw new Error('Expected an ESP32-S3 application image, up to 2 MB.');
+    } else if (!firmwareFile) throw new Error('Unknown firmware selection.');
     const read = (name) => fs.promises.readFile(path.join(firmwareDir, name));
     return {
         bootloader: Uint8Array.from(await read('bootloader.bin')),
         partitions: Uint8Array.from(await read('partitions.bin')),
-        firmware: Uint8Array.from(await read(firmwareFile))
+        firmware: Uint8Array.from(custom || await read(firmwareFile))
     };
 }
 
@@ -269,12 +275,14 @@ async function resetIntoApplication(esploader, transport, log) {
 async function runFirmwareFlash({
     baseDir,
     firmwareKey,
+    customFirmware,
     previousPort,
     programmingPort,
     log,
     progress,
     beforeFlashClose
 }) {
+    const images = await loadFirmwareImages(baseDir, firmwareKey, customFirmware);
     if (!previousPort && !programmingPort) {
         throw new Error('No controller or programming port was supplied.');
     }
@@ -305,7 +313,6 @@ async function runFirmwareFlash({
     }
 
     const { ESPLoader, Transport, ClassicReset, HardReset, UsbJtagSerialReset } = await loadEsptool();
-    const images = await loadFirmwareImages(baseDir, firmwareKey);
     const device = new NodeSerialDevice(flashPort.path, flashPort);
     const transport = new Transport(device);
     const esploader = new ESPLoader({

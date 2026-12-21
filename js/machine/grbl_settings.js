@@ -1,4 +1,5 @@
 import { registerModal } from '../ui/modal.js';
+import { TOOLHEAD_SLOTS, getToolheadOptions } from './toolhead-options.js';
 
 // Standard Grbl 1.1 settings do not include enumeration metadata.
 // Reference: https://github.com/gnea/grbl/wiki/Grbl-v1.1-Configuration
@@ -35,6 +36,9 @@ export class GrblSettings {
 
         // UI State
         this.activeGroupId = null;
+        this.applicationGroup = null;
+        this.applicationMode = localStorage.getItem('ooznest_application_mode') === 'actuator' ? 'actuator' : 'cnc';
+        this.actuatorCoordinates = localStorage.getItem('ooznest_actuator_coordinates') === 'travel' ? 'travel' : 'machine';
         this.searchQuery = "";
         this.tableContainer = null;
         this.renderTimeout = null;
@@ -53,7 +57,28 @@ export class GrblSettings {
     init(containerId) {
         this.tableContainer = document.getElementById(containerId);
         if (!this.tableContainer) return;
-        this.renderEmpty();
+        this._applyApplicationMode();
+        this.render();
+    }
+
+    setApplicationMode(mode) {
+        if (mode !== 'cnc' && mode !== 'actuator') return;
+        this.applicationMode = mode;
+        localStorage.setItem('ooznest_application_mode', mode);
+        this._applyApplicationMode();
+        this.render();
+    }
+
+    _applyApplicationMode() {
+        document.documentElement.dataset.applicationMode = this.applicationMode;
+        window.dispatchEvent(new Event('resize'));
+    }
+
+    setActuatorCoordinates(mode) {
+        if (!['machine', 'travel'].includes(mode) || this.actuatorCoordinates === mode) return;
+        this.actuatorCoordinates = mode;
+        localStorage.setItem('ooznest_actuator_coordinates', mode);
+        window.dispatchEvent(new Event('actuator-coordinates-changed'));
     }
 
     resetControllerData() {
@@ -71,7 +96,7 @@ export class GrblSettings {
 
     syncEmptyState() {
         if (!this.tableContainer || this.hasLoadedData()) return;
-        this.renderEmpty();
+        this.render();
     }
 
     _loadSettingChangeHistory() {
@@ -261,7 +286,7 @@ export class GrblSettings {
         if ([0, 1, 2, 3, 4, 5, 6].includes(type) || type === 'float' || type === 'mask') {
             const n = Number(value);
             if (!String(value).trim() || !Number.isFinite(n)) return 'Expected a finite number';
-            if ([0, 1, 2, 3, 4, 6].includes(type) && !Number.isInteger(n)) return 'Expected an integer';
+            if ([0, 1, 2, 3, 4, 5].includes(type) && !Number.isInteger(n)) return 'Expected an integer';
             if ([1, 2, 4].includes(type) && n < 0) return 'Mask cannot be negative';
             if (type === 0 && n !== 0 && n !== 1) return 'Expected 0 or 1';
             if (type === 3 && s.format && (n < 0 || n >= s.format.split(',').length)) return 'Invalid dropdown option';
@@ -288,9 +313,11 @@ export class GrblSettings {
         const cell = value => `<td style="padding:8px;border-top:1px solid #dbe4e5;overflow-wrap:anywhere">${value}</td>`;
         const rows = entries.map(e => `<tr>${cell(`$${escape(e.id)} ${escape(this.settings[e.id].label || '')}`)}${cell(escape(this._reviewValue(e.id, this.settings[e.id].val)))}${cell(escape(this._reviewValue(e.id, e.value)))}</tr>`).join('');
         root.querySelector('h3').textContent = title;
-        root.querySelector('.oz-modal__body').innerHTML = `<p>${entries.length} recognised values; ${skipped.length} skipped. Nothing has been written.</p><p style="margin:12px 0">${escape(metadata || 'Backup identity unavailable. Check that this is the correct machine and firmware.')}</p>${mismatch.length ? '<p><strong>Warning: backup identity differs from the connected controller.</strong></p>' : ''}<p style="margin:12px 0">Confirm only for the correct, safely stopped machine. Existing unsaved edits are preserved unless the matching value is accepted.</p><div style="max-height:45vh;overflow:auto"><table class="w-full text-left" style="table-layout:fixed"><thead><tr><th style="width:50%;padding:8px">Setting</th><th style="padding:8px">Current</th><th style="padding:8px">Proposed</th></tr></thead><tbody>${rows}</tbody></table>${skipped.map(e => `<p>$${escape(e.id)}: ${escape(e.reason)}</p>`).join('')}</div>`;
+        const backupDetails = title === 'Restore Settings' && metadata ? `<p style="margin-bottom:12px">${escape(metadata)}</p>` : '';
+        root.querySelector('.oz-modal__body').innerHTML = `${backupDetails}${mismatch.length ? '<p style="margin-bottom:12px"><strong>This backup is from a different machine or firmware.</strong></p>' : ''}<div style="max-height:45vh;overflow:auto"><table class="w-full text-left" style="table-layout:fixed"><thead><tr><th style="width:50%;padding:8px">Setting</th><th style="padding:8px">Current</th><th style="padding:8px">New value</th></tr></thead><tbody>${rows}</tbody></table>${skipped.map(e => `<p>$${escape(e.id)}: ${escape(e.reason)}</p>`).join('')}</div>`;
         root.querySelectorAll('[data-modal-close]').forEach(b => { b.disabled = false; b.textContent = b.hasAttribute('aria-label') ? '×' : 'Cancel'; });
         const button = root.querySelector('#settings-write-confirm');
+        button.hidden = false;
         button.textContent = title === 'Restore Settings' ? 'Restore Settings' : 'Save Settings';
         button.disabled = !entries.length;
         const generation = this.connectionGeneration;
@@ -331,7 +358,7 @@ export class GrblSettings {
                 if (generation !== this.connectionGeneration || !this.ws.isConnected ||
                     (window.dro?.status && !['Idle', 'Alarm'].includes(window.dro.status))) break;
                 const invalid = this._validateSetting(entry.id, entry.value);
-                if (invalid) { rejected.push({ ...entry, response: invalid }); continue; }
+                if (invalid) { rejected.push({ ...entry, response: invalid, notSent: true }); continue; }
                 body.textContent = `Writing $${entry.id} (${++attempted} of ${entries.length}); waiting for controller acknowledgement…`;
                 try {
                     const result = await this.ws.sendCommandWithAck(`$${entry.id}=${entry.value}`);
@@ -353,10 +380,22 @@ export class GrblSettings {
             this.writing = false;
             const notSent = entries.length - accepted.length - rejected.length - unknown.length;
             const summary = `${accepted.length} accepted; ${rejected.length} rejected; ${unknown.length} unconfirmed; ${notSent} not sent.`;
-            body.innerHTML = `<p>${summary}</p>${stoppedReason ? `<p>${this._escape(stoppedReason)}</p>` : ''}${[...rejected, ...unknown].map(e => `<p>$${this._escape(e.id)}: ${this._escape(e.response)}</p>`).join('')}<p>Unconfirmed writes may have reached the controller. Reconnect or Refresh and verify before retrying. Rejected and unsent edits remain unsaved.</p>`;
+            const complete = accepted.length === entries.length;
+            const cell = value => `<td style="padding:8px;border-top:1px solid #dbe4e5;overflow-wrap:anywhere">${value}</td>`;
+            const rows = entries.map(entry => {
+                const rejection = rejected.find(result => result.id === entry.id);
+                const uncertain = unknown.find(result => result.id === entry.id);
+                const saved = accepted.some(result => result.id === entry.id);
+                const status = saved ? 'Accepted' : rejection ? 'Rejected' : uncertain ? 'Unconfirmed' : 'Not sent';
+                const response = saved ? 'ok' : rejection?.response || uncertain?.response || '—';
+                const command = `$${entry.id}=${this._reviewValue(entry.id, entry.value)}`;
+                return `<tr>${cell(`<code>${this._escape(command)}</code>`)}${cell(status)}${cell(this._escape(response))}</tr>`;
+            }).join('');
+            body.innerHTML = `<p role="status" style="margin-bottom:12px"><strong>${complete ? 'All settings saved successfully.' : 'Some settings were not saved.'}</strong></p><div style="max-height:45vh;overflow:auto"><table class="w-full text-left" style="table-layout:fixed"><thead><tr><th style="padding:8px;width:40%">Command</th><th style="padding:8px;width:25%">Result</th><th style="padding:8px">Response</th></tr></thead><tbody>${rows}</tbody></table></div>${stoppedReason ? `<p style="margin-top:12px">${this._escape(stoppedReason)}</p>` : ''}${unknown.length ? '<p style="margin-top:12px">Unconfirmed commands may have reached the controller. Reconnect or Refresh and verify before retrying.</p>' : ''}${rejected.length || notSent ? '<p style="margin-top:12px">Rejected and unsent edits remain unsaved.</p>' : ''}`;
             this.term.writeln(`> Settings: ${summary}`);
             root.querySelectorAll('[data-modal-close]').forEach(b => { b.disabled = false; if (!b.hasAttribute('aria-label')) b.textContent = 'Close'; });
             root.querySelector('#settings-write-confirm').disabled = true;
+            root.querySelector('#settings-write-confirm').hidden = true;
             this.writeReviewModal.options.closeOnEscape = true;
             this.writeReviewModal.options.closeOnBackdrop = true;
             this.render();
@@ -477,12 +516,14 @@ export class GrblSettings {
 
     setActiveGroup(id) {
         console.log('[setActiveGroup]', id, 'pending:', Object.keys(this.pendingChanges).length);
-        this.activeGroupId = id;
+        this.applicationGroup = id === 'application';
+        if (!this.applicationGroup) this.activeGroupId = id;
         this.searchQuery = "";
         requestAnimationFrame(() => this.render());
     }
 
     setSearchQuery(query) {
+        this.applicationGroup = null;
         this.searchQuery = query;
         this.render();
         setTimeout(() => {
@@ -527,13 +568,13 @@ export class GrblSettings {
 
     // --- Rendering ---
 
-    renderEmpty() {
+    _emptyControllerSettings() {
         const isConnected = !!this.ws?.isConnected;
         const icon = isConnected ? 'sliders-horizontal' : 'plug-zap';
         const title = isConnected ? 'Settings Not Loaded' : 'Not Connected';
         const message = isConnected ? 'Click "Refresh" to load settings.' : 'Please connect to load settings...';
 
-        this.tableContainer.innerHTML = `
+        return `
             <div class="flex items-center justify-center h-64">
                 <div class="flex flex-col items-center gap-2 text-center text-grey">
                     <i data-lucide="${icon}" class="w-8 h-8 text-grey"></i>
@@ -543,7 +584,6 @@ export class GrblSettings {
             </div>
         `;
 
-        if (window.lucide) window.lucide.createIcons();
     }
 
     render() {
@@ -558,8 +598,12 @@ export class GrblSettings {
         let settingsToDisplay = [];
         let displayTitle = "";
         let childGroups = [];
+        const isRootGroup = group => group.id === '0' || group.label?.toLowerCase() === 'root';
+        const groupLabel = group => isRootGroup(group) ? 'grblHAL Settings' : group.label;
 
-        if (this.searchQuery.trim().length > 0) {
+        if (this.applicationGroup) {
+            displayTitle = 'Ooznest Control Settings';
+        } else if (this.searchQuery.trim().length > 0) {
             // SEARCH MODE
             const q = this.searchQuery.toLowerCase();
             settingsToDisplay = Object.values(this.settings).filter(s => {
@@ -572,14 +616,14 @@ export class GrblSettings {
         } else {
             // GROUP MODE
             const activeGroup = this.groups[this.activeGroupId];
-            displayTitle = activeGroup ? activeGroup.label : (this.activeGroupId === 'ungrouped' ? 'Other' : 'Settings');
+            displayTitle = activeGroup ? groupLabel(activeGroup) : (this.activeGroupId === 'ungrouped' ? 'Other' : 'grblHAL Settings');
 
             // 1. Direct Settings
             settingsToDisplay = Object.values(this.settings).filter(s => s.groupId == this.activeGroupId);
 
             // 2. Subgroups
             childGroups = Object.values(this.groups)
-                .filter(g => g.parentId == this.activeGroupId)
+                .filter(g => g.parentId == this.activeGroupId && g.id != this.activeGroupId)
                 .sort((a, b) => parseInt(a.id) - parseInt(b.id));
         }
 
@@ -605,31 +649,34 @@ export class GrblSettings {
                 </div>
             </div>
             <div class="overflow-y-auto flex-1 bg-grey-bg p-2 md:p-3 space-y-2">
+                <button type="button" onclick="window.grblSettings.setActiveGroup('application')"
+                    class="settings-nav-item ${this.applicationGroup ? 'is-active' : ''} w-full text-left px-3 py-3 text-[10px] md:text-xs font-bold rounded-lg transition-all">
+                    Ooznest Control Settings
+                </button>
         `;
 
-        if (sortedGroups.length === 0) {
-            html += `<div class="text-xs text-grey p-2">No groups</div>`;
-        } else {
-            sortedGroups.forEach(g => {
-                const isActive = (g.id == this.activeGroupId) && (this.searchQuery === "");
-                const isSubGroup = g.parentId && g.parentId !== '0';
-                const indent = isSubGroup ? 'ml-4 md:ml-6 pl-4 md:pl-6' : '';
-                const prefix = isSubGroup ? '- ' : '';
-                const pendingCount = this._getPendingCount(g.id);
-                html += `
-                    <button onclick="window.grblSettings.setActiveGroup('${g.id}')"
-                        class="settings-nav-item ${isActive ? 'is-active' : ''} w-full text-left px-3 py-3 text-[10px] md:text-xs font-bold rounded-lg transition-all relative"
-                        title="${g.label}">
-                        <span class="truncate pr-6 ${indent}">${prefix}${g.label}</span>
-                        ${pendingCount > 0 ? `<span class="settings-nav-badge absolute right-2 top-1/2 -translate-y-1/2 text-[10px] md:text-xs font-bold px-1.5 py-0.5 rounded-full leading-none">${pendingCount}</span>` : ''}
-                    </button>
-                `;
-            });
+        if (!sortedGroups.some(isRootGroup)) {
+            sortedGroups.unshift({ id: '0', label: 'grblHAL Settings' });
         }
+        sortedGroups.forEach(g => {
+            const isActive = !this.applicationGroup && (g.id == (this.activeGroupId ?? '0')) && (this.searchQuery === "");
+            const isSubGroup = g.parentId && g.parentId !== '0';
+            const indent = isSubGroup ? 'ml-4 md:ml-6 pl-4 md:pl-6' : '';
+            const prefix = isSubGroup ? '- ' : '';
+            const pendingCount = this._getPendingCount(g.id);
+            html += `
+                <button onclick="window.grblSettings.setActiveGroup('${g.id}')"
+                    class="settings-nav-item ${isActive ? 'is-active' : ''} w-full text-left px-3 py-3 text-[10px] md:text-xs font-bold rounded-lg transition-all relative"
+                    title="${groupLabel(g)}">
+                    <span class="truncate ${pendingCount ? 'pr-6' : ''} ${indent}">${prefix}${groupLabel(g)}</span>
+                    ${pendingCount > 0 ? `<span class="settings-nav-badge absolute right-2 top-1/2 -translate-y-1/2 text-[10px] md:text-xs font-bold px-1.5 py-0.5 rounded-full leading-none">${pendingCount}</span>` : ''}
+                </button>
+            `;
+        });
 
         const hasUngrouped = Object.values(this.settings).some(s => !this.groups[s.groupId]);
         if (hasUngrouped) {
-            const isActive = ('ungrouped' == this.activeGroupId) && (this.searchQuery === "");
+            const isActive = !this.applicationGroup && this.activeGroupId === 'ungrouped' && this.searchQuery === "";
             const pendingCount = this._getPendingCount('ungrouped');
             html += `
                 <button onclick="window.grblSettings.setActiveGroup('ungrouped')"
@@ -654,6 +701,50 @@ export class GrblSettings {
 
         // Content Area
         let hasContent = false;
+        if (this.applicationGroup) {
+            hasContent = true;
+            html += `
+                <table class="w-full text-left text-sm">
+                    <thead class="bg-white text-grey uppercase text-[9px] md:text-[10px] tracking-wider border-b border-grey-light">
+                        <tr>
+                            <th scope="col" class="px-4 py-2 bg-surface">Description</th>
+                            <th scope="col" class="px-4 py-2 bg-surface">Value</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-grey-light">
+                        <tr class="hover:bg-grey-bg">
+                            <td class="px-4 py-3 text-grey-dark font-bold text-xs">
+                                <label for="application-mode">Mode</label>
+                            </td>
+                            <td class="px-4 py-3">
+                                <select id="application-mode" class="oz-select oz-select--compact text-[10px] md:text-xs w-full"
+                                    onchange="window.grblSettings.setApplicationMode(this.value)">
+                                    <option value="cnc" ${this.applicationMode === 'cnc' ? 'selected' : ''}>CNC Mode</option>
+                                    <option value="actuator" ${this.applicationMode === 'actuator' ? 'selected' : ''}>Actuator System Mode</option>
+                                </select>
+                            </td>
+                        </tr>
+                        ${this.applicationMode === 'actuator' ? `
+                        <tr class="hover:bg-grey-bg">
+                            <td class="px-4 py-3 text-grey-dark font-bold text-xs">
+                                <label for="actuator-coordinates">Actuator Coordinates</label>
+                            </td>
+                            <td class="px-4 py-3">
+                                <select id="actuator-coordinates" class="oz-select oz-select--compact text-[10px] md:text-xs w-full"
+                                    onchange="window.grblSettings.setActuatorCoordinates(this.value)">
+                                    <option value="machine" ${this.actuatorCoordinates === 'machine' ? 'selected' : ''}>Machine coordinates</option>
+                                    <option value="travel" ${this.actuatorCoordinates === 'travel' ? 'selected' : ''}>Travel from home</option>
+                                </select>
+                            </td>
+                        </tr>
+                        ` : ''}
+                    </tbody>
+                </table>
+            `;
+        } else if (!this.applicationGroup && !this.hasLoadedData() && !this.searchQuery) {
+            hasContent = true;
+            html += this._emptyControllerSettings();
+        }
         const subcategoryPanelClass = settingsToDisplay.length > 0
             ? 'p-4 bg-white border-b border-grey-light'
             : 'p-4 bg-white border-b border-grey-light flex-1';
@@ -668,7 +759,7 @@ export class GrblSettings {
             childGroups.forEach(g => {
                 const stats = this.getGroupStats(g.id);
                 // "3 Subgroups • 45 Settings" or just "12 Settings"
-                let metaText = `${stats.settings} Settings`;
+                let metaText = `${stats.settings} ${stats.settings === 1 ? 'Setting' : 'Settings'}`;
                 if (stats.subgroups > 0) metaText = `${stats.subgroups} Subgroups • ` + metaText;
 
                 const subPending = this._getPendingCount(g.id);
@@ -676,7 +767,7 @@ export class GrblSettings {
                     <button onclick="window.grblSettings.setActiveGroup('${g.id}')"
                         class="flex flex-col items-start p-3 bg-white border border-grey-light rounded-lg hover:border-primary hover:shadow-md hover:-translate-y-0.5 transition-all text-left group">
                         <span class="font-bold text-secondary-dark group-hover:text-primary-dark text-xs flex items-center gap-2">
-                            <i data-lucide="folder" style="width:14px;height:14px"></i> ${g.label}
+                            <i data-lucide="folder" style="width:14px;height:14px"></i> ${groupLabel(g)}
                             ${subPending > 0 ? `<span class="bg-primary text-white text-[11px] font-bold px-1.5 py-0.5 rounded-full">${subPending}</span>` : ''}
                         </span>
                         <span class="text-[9px] font-bold text-grey uppercase mt-1">${metaText}</span>
@@ -918,6 +1009,24 @@ export class GrblSettings {
             return html;
         }
 
+        // Toolhead aliases share controller indexes; only their keys differ in the UI.
+        if (s.type === 3 && s.format && TOOLHEAD_SLOTS.some(slot => slot.id === String(s.id))) {
+            const options = this._availableToolheadOptions(s);
+            const alias = this._toolheadAliases?.[s.id];
+            let saved = window.store?.get('machine.toolheads');
+            try { if (typeof saved === 'string') saved = JSON.parse(saved); } catch { saved = null; }
+            const slot = { '395': 'primary', '511': 'secondary', '512': 'additional' }[String(s.id)];
+            const profile = saved?.[slot]?.profile || (slot === 'primary' ? saved?.spindle : null);
+            const selected = options.find(option => option.key === alias && String(option.value) === String(val))
+                || options.find(option => option.profile === profile && String(option.value) === String(val))
+                || options.find(option => String(option.value) === String(val));
+            let html = `<select class="oz-select oz-select--compact text-[10px] md:text-xs w-full" oninput="window.grblSettings.updateToolhead('${s.id}', this.value)">`;
+            for (const option of options) {
+                html += `<option value="${option.key}" ${option === selected ? 'selected' : ''}>${this._escapeHtml(option.name)}</option>`;
+            }
+            return html + '</select>';
+        }
+
         // 3: Enum (Select)
         if (s.type === 3 && s.format) {
             const options = s.format.split(',');
@@ -930,12 +1039,12 @@ export class GrblSettings {
             return html;
         }
 
-        // 5: Float / Integer
-        if (s.type === 5 || s.type === 'float' || !s.type) {
+        // 5: Integer; 6: Decimal
+        if (s.type === 5 || s.type === 6 || s.type === 'float' || !s.type) {
             return `
                 <input type="number" class="input-field h-7 md:h-8 text-[11px] md:text-xs font-mono w-full px-1"
                     value="${val}"
-                    step="any"
+                    step="${s.type === 5 ? '1' : 'any'}"
                     ${s.min ? `min="${s.min}"` : ''}
                     ${s.max ? `max="${s.max}"` : ''}
                     oninput="window.grblSettings.update('${s.id}', this.value)">
@@ -948,6 +1057,38 @@ export class GrblSettings {
                 value="${val}"
                 oninput="window.grblSettings.update('${s.id}', this.value)">
         `;
+    }
+
+    _escapeHtml(value) {
+        return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+    }
+
+    _toolheadOptions(setting) {
+        return getToolheadOptions(setting.format.split(',').map((name, value) => ({ name: name.trim(), value })));
+    }
+
+    _availableToolheadOptions(setting) {
+        const assigned = new Set();
+        for (const { id } of TOOLHEAD_SLOTS) {
+            if (id === String(setting.id)) continue;
+            const other = this.settings[id];
+            if (!other?.format) continue;
+            const value = this.pendingChanges[id] ?? other.val;
+            const option = this._toolheadOptions(other).find(option => String(option.value) === String(value));
+            if (option && option.kind !== 'disabled') assigned.add(option.source);
+        }
+        const current = this.pendingChanges[setting.id] ?? setting.val;
+        return this._toolheadOptions(setting).filter(option => option.kind === 'disabled'
+            || String(option.value) === String(current) || !assigned.has(option.source));
+    }
+
+    updateToolhead(id, key) {
+        const option = this._availableToolheadOptions(this.settings[id]).find(option => option.key === key);
+        if (!option) return;
+        this._toolheadAliases ||= {};
+        this._toolheadAliases[id] = option.key;
+        this.update(id, String(option.value));
+        this.render();
     }
 
     _getPendingCount(groupId) {

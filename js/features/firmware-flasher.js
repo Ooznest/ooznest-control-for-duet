@@ -14,13 +14,16 @@ const RESET_DELAY_MS = 1200;
 const FIRMWARE_OPTIONS = [
     { key: 'firmwarez1', label: 'WorkBee Z1+', fileName: 'ooznest-workbee-z1plus.bin' },
     { key: 'firmwarez2', label: 'WorkBee Z2', fileName: 'ooznest-workbee-z2plus.bin' },
-    { key: 'firmwareactuator', label: 'Actuator System', fileName: 'ooznest-actuator.bin' }
+    { key: 'firmwareactuator', label: 'Actuator System', fileName: 'ooznest-actuator.bin' },
+    { key: 'custom', label: 'Custom firmware' }
 ];
 
 export class FirmwareFlasher {
     constructor(ws) {
         this.ws = ws;
         this.modal = registerModal('firmware-flasher-overlay', { closeOnBackdrop: true, closeOnEscape: true });
+        this.customFirmware = null;
+        this.customFirmwareName = '';
         this.selectedFirmware = FIRMWARE_OPTIONS[0].key;
         this.selectionLocked = false;
         this.busy = false;
@@ -77,6 +80,8 @@ export class FirmwareFlasher {
     }
 
     _resetSession() {
+        this.customFirmware = null;
+        this.customFirmwareName = '';
         this.selectedFirmware = FIRMWARE_OPTIONS[0].key;
         this.selectionLocked = false;
         this.progress = 0;
@@ -136,6 +141,9 @@ export class FirmwareFlasher {
             });
             html += '</div></div>';
         }
+        if (this.selectedFirmware === 'custom') {
+            html += `<div class="mt-3 flex items-center gap-3"><button id="firmware-custom-browse" class="btn btn-secondary" ${this.busy ? 'disabled' : ''}>Browse...</button><span class="text-xs text-grey">${this._escapeHtml(this.customFirmwareName || 'Choose an application .bin file')}</span><input id="firmware-custom-file" type="file" accept=".bin" hidden></div>`;
+        }
 
         if (this.backupSettingsBeforeFlash && this.ws?.isConnected) {
             html += '<p class="mt-3 text-[11px] text-grey">Your current Grbl settings will download as a backup before flashing.</p>';
@@ -183,7 +191,8 @@ export class FirmwareFlasher {
 
         body.innerHTML = html;
 
-        const canFlash = !this.busy && !!this.ws?.isConnected && !window.cordova;
+        const firmwareReady = this.selectedFirmware !== 'custom' || !!this.customFirmware;
+        const canFlash = !this.busy && firmwareReady && !!this.ws?.isConnected && !window.cordova;
         footer.innerHTML = `<button class="btn btn-secondary" data-modal-close ${this.busy ? 'disabled' : ''}>Close</button>`;
         if (this._reconnectSucceeded) {
             // Close is the only remaining action after a successful reconnect.
@@ -193,7 +202,7 @@ export class FirmwareFlasher {
             }
         } else if (!this.ws?.isConnected && window.electron) {
             if (this.programmingPortSelectionOpen && this.selectedProgrammingPort) {
-                footer.innerHTML += `<button id="firmware-flasher-start" class="btn btn-primary whitespace-nowrap" ${this.busy ? 'disabled' : ''}>Flash Firmware</button>`;
+                footer.innerHTML += `<button id="firmware-flasher-start" class="btn btn-primary whitespace-nowrap" ${this.busy || !firmwareReady ? 'disabled' : ''}>Flash Firmware</button>`;
             } else {
                 footer.innerHTML += '<button id="firmware-flasher-choose-device" class="btn btn-primary whitespace-nowrap">Choose Device</button>';
             }
@@ -236,6 +245,22 @@ export class FirmwareFlasher {
     }
 
     _wireEvents() {
+        const fileInput = document.getElementById('firmware-custom-file');
+        const browse = document.getElementById('firmware-custom-browse');
+        if (browse) browse.onclick = () => fileInput.click();
+        if (fileInput) fileInput.onchange = async () => {
+            const file = fileInput.files?.[0];
+            if (!file || this.busy) return;
+            try {
+                await this._selectCustomFirmware(file);
+            } catch (error) {
+                this.customFirmware = null;
+                this.customFirmwareName = '';
+                this._appendLog(`[ERROR] ${error.message}`);
+            }
+            this._render();
+        };
+
         document.querySelectorAll('.firmware-option').forEach((el) => {
             el.onclick = () => {
                 if (this.busy || this.selectionLocked) return;
@@ -270,8 +295,10 @@ export class FirmwareFlasher {
 
     async startFlash() {
         if (this.busy || window.cordova) return;
+        if (this.selectedFirmware === 'custom' && !this.customFirmware) return;
         if (!this.ws?.isConnected && !(window.electron && this.programmingPortSelectionOpen && this.selectedProgrammingPort)) return;
 
+        if (this.selectedFirmware === 'custom' && !this.customFirmware) return;
         this._backupSettingsForManualFlash();
         this.busy = true;
         this.selectionLocked = true;
@@ -321,6 +348,10 @@ export class FirmwareFlasher {
             firmwareKey: this.selectedFirmware,
             baud: (active && active.baud) || FIRMWARE_SERIAL_BAUDRATE
         };
+
+        if (this.selectedFirmware === 'custom') {
+            message.customFirmware = btoa(Array.from(this.customFirmware, byte => String.fromCharCode(byte)).join(''));
+        }
 
         if (programmingPort) {
             this.programmingPortSelectionOpen = true;
@@ -402,6 +433,7 @@ export class FirmwareFlasher {
 
     async chooseProgrammingDevice() {
         if (this.busy || window.cordova) return;
+        if (this.selectedFirmware === 'custom' && !this.customFirmware) return;
 
         if (!window.electron) {
             if (!navigator.serial?.requestPort) {
@@ -430,6 +462,7 @@ export class FirmwareFlasher {
     }
 
     async _flashWithSelectedProgrammingPortBrowser(device) {
+        if (this.selectedFirmware === 'custom' && !this.customFirmware) return;
         this._backupSettingsForManualFlash();
         this.busy = true;
         this.selectionLocked = true;
@@ -549,6 +582,20 @@ export class FirmwareFlasher {
         }
     }
 
+    async _selectCustomFirmware(file) {
+        if (!/\.bin$/i.test(file.name) || file.size < 256 || file.size > 2 * 1024 * 1024) {
+            throw new Error('Choose an application .bin file between 256 bytes and 2 MB.');
+        }
+        const data = new Uint8Array(await file.arrayBuffer());
+        const header = new DataView(data.buffer, data.byteOffset, data.byteLength);
+        if (data[0] !== 0xe9 || header.getUint16(12, true) !== 9 || header.getUint32(32, true) !== 0xabcd5432) {
+            throw new Error('This is not an ESP32-S3 application image. Bootloader and merged images cannot be used here.');
+        }
+        if (this.busy) return;
+        this.customFirmware = data;
+        this.customFirmwareName = file.name;
+    }
+
     async _loadFirmwareImages(firmwareKey) {
         const firmwareOption = FIRMWARE_OPTIONS.find((option) => option.key === firmwareKey);
         const firmwareFile = firmwareOption?.fileName || `${firmwareKey}.bin`;
@@ -560,10 +607,11 @@ export class FirmwareFlasher {
             return new Uint8Array(await response.arrayBuffer());
         };
 
+        if (firmwareKey === 'custom' && !this.customFirmware) throw new Error('Choose a custom firmware .bin file first.');
         const [bootloader, partitions, firmware] = await Promise.all([
             loadFile('bootloader.bin'),
             loadFile('partitions.bin'),
-            loadFile(firmwareFile)
+            firmwareKey === 'custom' ? this.customFirmware : loadFile(firmwareFile)
         ]);
 
         return { bootloader, partitions, firmware };
@@ -803,6 +851,7 @@ export class FirmwareFlasher {
     }
 
     _getSelectedFirmwareLabel() {
+        if (this.selectedFirmware === 'custom' && this.customFirmwareName) return this._escapeHtml(this.customFirmwareName);
         return FIRMWARE_OPTIONS.find((option) => option.key === this.selectedFirmware)?.label || this.selectedFirmware;
     }
 
