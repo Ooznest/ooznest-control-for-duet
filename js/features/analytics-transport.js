@@ -45,7 +45,7 @@ export function createAnalyticsTransport(surface) {
             signal: request.signal, keepalive: true,
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ api_key: projectToken, event, properties: {
-                ...properties, app_edition: 'grblhal',
+                ...properties, app_edition: 'duet',
                 app_version: document.title.match(/\bv?(\d+\.\d+\.\d+(?:[-+][\w.-]+)?)$/)?.[1],
                 analytics_schema_version: 2, analytics_surface: surface, environment, runtime, os,
                 distinct_id: choice.installationId, $session_id: session.id, $os: os,
