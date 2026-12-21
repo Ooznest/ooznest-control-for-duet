@@ -1,6 +1,6 @@
 {
   "name": "ooznest-control-duet",
-  "version": "0.0.199",
+  "version": "0.0.200",
   "description": "Ooznest Control for Duet RepRapFirmware",
   "main": "main.js",
   "scripts": {
